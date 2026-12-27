@@ -1,5 +1,22 @@
 # Handoff
 
+## Model in memory, Dec 27 2026 (Claude on linux-playground; service 1.2)
+
+The owner asked to see which model the laptop has loaded, to be able to unload it, and for choosing another model to
+swap to it, with only one in memory at a time.
+
+- **Service 1.2** (`service/`): `/status` adds `loaded` (name, `size`, `gpu` in bytes), `loading`, `unloading`,
+  `switch_error`. New `POST /v1/model` with `{"model": name}` makes that the one model in memory, `{"model": ""}` empties
+  it. It answers at once and works in its own thread holding the GPU lock, so an answer asked for meanwhile waits.
+  Refused (409) while an answer is being written, a recording is being read, or another switch is going. Swapping on
+  send was already there (`unload_others`) and is unchanged.
+  **Run on the Linux box against a stand-in for Ollama only (14 checks), not against real Ollama.** The laptop's agent
+  needs to pull, run `service\install.ps1`, and try one load, one swap and one unload with real models.
+- **App**: tap the model name. The menu's first line says what is in memory and how big; the loaded model has a chip
+  mark; "Unload from memory" is at the bottom. Choosing a model that is not loaded asks the laptop to swap to it right
+  away (`Chats.choose` then `switchTo`, watched every 2 s until done). The top bar shows the chip mark when the chosen
+  model is loaded and a busy mark during a swap. With an older service (no `loaded` in `/status`) none of this shows.
+
 ## Start minimized, Dec 27 2026 (Claude on linux-playground)
 
 The owner asked for it. `local_chat.exe --minimized` opens the window on the taskbar, not on screen. Done in the Windows

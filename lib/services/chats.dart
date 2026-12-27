@@ -34,6 +34,62 @@ class Chats extends ChangeNotifier {
   List<int> contexts = const [8192, 16384, 32768];
   bool webReady = false;
 
+  // ---- what the laptop has in memory -------------------------------------------------
+  /// The models in the laptop's memory: name, size (bytes), gpu (bytes on the graphics card).
+  List<Map<String, dynamic>> loaded = [];
+
+  /// The model being read into memory because this or another device asked; empty when none is.
+  String loading = '';
+  bool unloading = false;
+  String switchError = '';
+
+  /// False with an older service, which does not say what is in memory: the app then shows none of this.
+  bool canSwitch = false;
+  bool get switching => loading.isNotEmpty || unloading;
+  bool isLoaded(String name) => loaded.any((m) => m['name'] == name);
+
+  void _memory(Map<String, dynamic> s) {
+    canSwitch = s['loaded'] is List;
+    loaded = [for (final m in s['loaded'] as List? ?? const []) (m as Map).cast<String, dynamic>()];
+    loading = '${s['loading'] ?? ''}';
+    unloading = s['unloading'] == true;
+    switchError = '${s['switch_error'] ?? ''}';
+  }
+
+  /// Makes [name] the one model in the laptop's memory; with '' empties the memory. The laptop answers at once and
+  /// does the work after, so this then watches until it is done.
+  Future<String> switchTo(String name) async {
+    if (testing || !canSwitch) return '';
+    return _do(() async {
+      final r = await Api.call('POST', '/model', json: {'model': name});
+      loading = '${r['loading'] ?? ''}';
+      unloading = r['unloading'] == true;
+      switchError = '';
+      unawaited(_watchSwitch());
+    });
+  }
+
+  bool _watching = false;
+  Future<void> _watchSwitch() async {
+    if (_watching) return;
+    _watching = true;
+    try {
+      for (var i = 0; i < 450; i++) {   // a cold model can take minutes
+        _memory(await Api.call('GET', '/status'));
+        notifyListeners();
+        if (!switching) break;
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    } on ApiError catch (e) {
+      loading = '';
+      unloading = false;
+      _down(e);
+    } finally {
+      _watching = false;
+      notifyListeners();
+    }
+  }
+
   /// null until the laptop has been asked once.
   bool? online;
   String offlineWhy = '';
@@ -72,11 +128,15 @@ class Chats extends ChangeNotifier {
 
   int get ctx => (chat != null && (chat!['shown'] as List).isNotEmpty ? (chat!['ctx'] as num?)?.toInt() : null) ?? AppStore.ctx;
 
-  Future<void> choose({String? model, int? ctx}) async {
+  /// Choosing another model also asks the laptop to put it in memory in place of the one there, so only one is
+  /// ever held and the first answer does not wait for the swap. Returns what went wrong, or ''.
+  Future<String> choose({String? model, int? ctx}) async {
     if (model != null) chat?['model'] = model;
     if (ctx != null) chat?['ctx'] = ctx;
     await AppStore.save({if (model != null) 'model': model, if (ctx != null) 'ctx': '$ctx'});
     notifyListeners();
+    if (model == null || online != true || running || isLoaded(model) || loading == model) return '';
+    return switchTo(model);
   }
 
   // ---- the copy on this device ----------------------------------------------------
@@ -129,6 +189,8 @@ class Chats extends ChangeNotifier {
       models = [for (final m in s['models'] as List) (m as Map).cast<String, dynamic>()];
       contexts = [for (final c in s['contexts'] as List) (c as num).toInt()];
       webReady = s['web'] == true;
+      _memory(s);
+      if (switching) unawaited(_watchSwitch());
       final l = await Api.call('GET', '/chats');
       list = [for (final c in l['chats'] as List) (c as Map).cast<String, dynamic>()];
       online = true;

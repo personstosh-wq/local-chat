@@ -38,7 +38,7 @@ from pathlib import Path
 
 import tools
 
-VERSION = "1.1"
+VERSION = "1.2"
 HERE = Path(__file__).resolve().parent
 PREFERRED = "gemma4:26b-a4b-it-qat"
 CONTEXTS = [8192, 16384, 32768]
@@ -580,6 +580,41 @@ def models() -> list[dict]:
     return [{"name": n, "sees": tools.can_see(n), "thinks": tools.can_think(n)} for n in names]
 
 
+# A model being put into or taken out of memory because an app asked, outside an answer.
+SWITCH = {"busy": False, "model": "", "error": ""}
+
+
+def switch_model(model: str) -> None:
+    """Make `model` the one model in memory, or with "" empty the memory. Answers at once; the work goes on in its
+    own thread and /status says how it stands. An answer asked for meanwhile waits its turn behind it."""
+    if model and model not in [m["name"] for m in models()]:
+        raise Problem("That model is not on the laptop.", 404)
+    with LOCK:
+        if RUN and not RUN.over:
+            raise Problem("The laptop is still writing an answer. Wait for it, or stop it first.", 409)
+        if SWITCH["busy"]:
+            raise Problem("The laptop is already changing models. Give it a moment.", 409)
+        if not GPU.acquire(blocking=False):
+            raise Problem("The laptop is busy with a recording. Try again when it is done.", 409)
+        SWITCH.update(busy=True, model=model, error="")
+    threading.Thread(target=_switch, args=(model,), daemon=True).start()
+
+
+def _switch(model: str) -> None:   # holds GPU, taken by switch_model
+    awake(True)
+    try:
+        tools.unload_others(model)
+        if model and model not in tools.loaded_models():
+            tools.load(model)
+    except Exception as exc:
+        log("switch: " + traceback.format_exc(limit=3).replace("\n", " | "))
+        SWITCH["error"] = f"{model or 'The model'} could not be {'loaded' if model else 'unloaded'}: {exc}"
+    finally:
+        SWITCH.update(busy=False, model="")
+        GPU.release()
+        awake(False)
+
+
 def begin(c: dict, model: str, web: bool, ctx: int, compact: bool = False, think: bool = False) -> Run:
     """Caller holds LOCK."""
     global RUN
@@ -773,7 +808,13 @@ class Door(BaseHTTPRequestHandler):
             case "GET", ["v1", "status"]:
                 run = RUN if RUN and not RUN.over else None
                 self.answer({"version": VERSION, "models": models(), "contexts": CONTEXTS, "web": bool(tools.serper_key()),
-                             "busy": run.cid if run else ""})
+                             "busy": run.cid if run else "", "loaded": tools.loaded(),
+                             "loading": SWITCH["model"] if SWITCH["busy"] else "",
+                             "unloading": SWITCH["busy"] and not SWITCH["model"], "switch_error": SWITCH["error"]})
+            case "POST", ["v1", "model"]:
+                switch_model(str(self.json_body().get("model") or ""))
+                self.answer({"loading": SWITCH["model"] if SWITCH["busy"] else "",
+                             "unloading": SWITCH["busy"] and not SWITCH["model"]})
             case "GET", ["v1", "photo-apps"]:
                 self.answer({"open": tools.photo_apps_running()})
             case "GET", ["v1", "instructions"]:

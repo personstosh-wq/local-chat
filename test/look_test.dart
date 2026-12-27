@@ -44,6 +44,8 @@ void main() {
       final c = Chats.I..testing = true;
       c.models = [{'name': 'gemma4:26b-a4b-it-qat', 'sees': true, 'thinks': true}, {'name': 'gpt-oss:20b', 'sees': false}];
       c.webReady = true;
+      c.canSwitch = true;
+      c.loaded = [{'name': 'gemma4:26b-a4b-it-qat', 'size': 17400000000, 'gpu': 9000000000}];
       c.online = true;
       c.list = [
         {'id': 'aaaaaaaa1', 'title': 'Photographing the lighthouse at sunrise with a very long title', 'updated': 1798000000, 'count': 2},
@@ -74,6 +76,18 @@ void main() {
       expect(find.textContaining('long lens', findRichText: true), findsWidgets);
       expect(find.text('Think'), findsOneWidget);
       expect(find.text('Thinking'), findsOneWidget);
+      // The chosen model is in memory: its mark is in the bar, and the model menu says so and offers to unload it.
+      expect(find.byIcon(Icons.memory), findsOneWidget);
+      await tester.tap(find.byTooltip('Choose a model'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('In memory: gemma4:26b-a4b-it-qat (17 GB)'), findsOneWidget);
+      expect(find.text('Unload from memory'), findsOneWidget);
+      await picture('models');
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Unload from memory'), findsNothing);
       if (name != 'window') {
         await tester.tap(find.byTooltip('Chats'));
         await tester.pump();

@@ -12,6 +12,24 @@ import '../widgets/message.dart';
 
 String shortModel(String name) => name.replaceFirst(':latest', '');
 
+const _unload = '\tunload';   // a menu value no model can have
+
+String _size(Object? bytes) {
+  final b = (bytes as num?)?.toDouble() ?? 0;
+  if (b <= 0) return '';
+  final gb = b / 1e9;
+  return ' (${gb.toStringAsFixed(gb < 10 ? 1 : 0)} GB)';
+}
+
+/// One line on what the laptop holds in memory, for the top of the model menu.
+String memoryLine(Chats c) {
+  if (c.loading.isNotEmpty) return 'Loading ${shortModel(c.loading)}...';
+  if (c.unloading) return 'Unloading...';
+  if (c.switchError.isNotEmpty) return c.switchError;
+  if (c.loaded.isEmpty) return 'No model in memory';
+  return 'In memory: ${[for (final m in c.loaded) '${shortModel('${m['name']}')}${_size(m['size'])}'].join(', ')}';
+}
+
 class ChatScreen extends StatefulWidget {
   final VoidCallback onSettings;
   final bool showMenu;
@@ -168,16 +186,41 @@ class _ChatScreenState extends State<ChatScreen> {
             title: PopupMenuButton<String>(
               tooltip: 'Choose a model',
               enabled: c.models.isNotEmpty && !c.running,
-              onSelected: (m) => c.choose(model: m),
+              onSelected: (m) async {
+                final wrong = m == _unload ? await c.switchTo('') : await c.choose(model: m);
+                if (context.mounted) say(context, wrong);
+              },
               itemBuilder: (_) => [
+                if (c.canSwitch)
+                  PopupMenuItem(
+                    enabled: false,
+                    height: 36,
+                    child: Text(memoryLine(c), style: t.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                  ),
                 for (final m in c.models)
                   CheckedPopupMenuItem(
                     value: '${m['name']}',
                     checked: m['name'] == c.model,
-                    child: Text('${shortModel('${m['name']}')}${m['sees'] == true ? '' : ' (text only)'}'),
+                    child: Row(children: [
+                      Flexible(child: Text('${shortModel('${m['name']}')}${m['sees'] == true ? '' : ' (text only)'}')),
+                      if (c.isLoaded('${m['name']}'))
+                        const Padding(padding: EdgeInsets.only(left: 8), child: Icon(Icons.memory, size: 18)),
+                    ]),
+                  ),
+                if (c.canSwitch) const PopupMenuDivider(),
+                if (c.canSwitch)
+                  PopupMenuItem(
+                    value: _unload,
+                    enabled: c.loaded.isNotEmpty && !c.switching,
+                    child: const Text('Unload from memory'),
                   ),
               ],
               child: Row(mainAxisSize: MainAxisSize.min, children: [
+                // The chip mark: the chosen model is in the laptop's memory. Busy: one is being loaded or unloaded.
+                if (c.canSwitch && c.switching)
+                  const Padding(padding: EdgeInsets.only(right: 6), child: BusyMark(size: 14))
+                else if (c.canSwitch && c.isLoaded(c.model))
+                  const Padding(padding: EdgeInsets.only(right: 6), child: Icon(Icons.memory, size: 18)),
                 Flexible(
                   child: Text(c.model.isEmpty ? 'Local Chat' : shortModel(c.model),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.titleMedium),

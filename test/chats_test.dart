@@ -12,6 +12,9 @@ void main() {
   final sends = <Map<String, dynamic>>[];
   final froms = <String>[];
   var refuseSend = false;
+  final switches = <String>[];
+  var inMemory = <String>[];
+  var statusAsks = 0;
   Map<String, dynamic> chat(List<Object> shown, {bool running = false}) => {
         'id': 'abcdef1234', 'title': 'Hello', 'updated': 1, 'model': 'gemma', 'ctx': 16384, 'web': false, 'used': 50,
         'shown': shown, 'running': running, 'run': running ? 'run1' : '',
@@ -22,6 +25,9 @@ void main() {
     sends.clear();
     froms.clear();
     refuseSend = false;
+    switches.clear();
+    inMemory = ['gemma'];
+    statusAsks = 0;
     now = chat([]);
     dir = await Directory.systemTemp.createTemp('lc_test');
     srv = await HttpServer.bind('127.0.0.1', 0);
@@ -38,7 +44,20 @@ void main() {
       if (r.headers.value('authorization') != 'Bearer ABCD') return out({'error': 'The access code is not right.'}, 401);
       final path = r.uri.path;
       if (path == '/v1/status') {
-        return out({'models': [{'name': 'gemma', 'sees': true}], 'contexts': [8192, 16384], 'web': true});
+        statusAsks++;
+        // After a switch is asked for, the first look finds the laptop still at it, the next finds it done.
+        final busy = switches.isNotEmpty && statusAsks == 1;
+        if (switches.isNotEmpty && !busy) inMemory = [if (switches.last.isNotEmpty) switches.last];
+        return out({
+          'models': [{'name': 'gemma', 'sees': true}, {'name': 'small', 'sees': true}], 'contexts': [8192, 16384], 'web': true,
+          'loaded': [for (final m in inMemory) {'name': m, 'size': 9600000000, 'gpu': 9600000000}],
+          'loading': busy ? switches.last : '', 'unloading': busy && switches.last.isEmpty, 'switch_error': '',
+        });
+      }
+      if (path == '/v1/model') {
+        switches.add('${(jsonDecode(body) as Map)['model']}');
+        statusAsks = 0;
+        return out({'loading': switches.last, 'unloading': switches.last.isEmpty});
       }
       if (path == '/v1/chats' && r.method == 'GET') return out({'chats': [{'id': 'abcdef1234', 'title': 'Hello', 'updated': 1, 'count': 2}]});
       if (path == '/v1/chats') return out(now);
@@ -105,6 +124,37 @@ void main() {
     expect(await c.send('other words'), contains('still writing'));
     expect(sends[0]['key'], sends[1]['key']);
     expect(sends[2]['key'], isNot(sends[0]['key']));
+  });
+
+  test('choosing another model swaps the one in memory, and unload empties it', () async {
+    final c = Chats.I;
+    await c.refresh();
+    expect(c.canSwitch, true);
+    expect(c.isLoaded('gemma'), true);
+    Future<void> settled() async {
+      for (var i = 0; i < 80 && (c.switching || switches.isEmpty || statusAsks < 2); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+
+    expect(await c.choose(model: 'gemma'), '');   // already there: nothing is asked
+    expect(switches, isEmpty);
+    expect(await c.choose(model: 'small'), '');
+    expect(switches, ['small']);
+    expect(c.loading, 'small');
+    await settled();
+    expect(c.switching, false);
+    expect([for (final m in c.loaded) m['name']], ['small']);
+    expect(await c.choose(ctx: 8192), '');        // a memory size is not a model: nothing is asked
+    expect(switches, ['small']);
+    expect(await c.switchTo(''), '');
+    expect(switches, ['small', '']);
+    expect(c.unloading, true);
+    await settled();
+    expect(c.loaded, isEmpty);
+    expect(c.switching, false);
+    await c.choose(model: 'gemma');
+    await settled();
   });
 
   test('a wrong code and a sleeping laptop are said in words', () async {

@@ -186,13 +186,31 @@ def photo_apps_running() -> list[str]:
     return found
 
 
-def loaded_models() -> list[str]:
-    """Names of the models Ollama has in memory right now."""
+def loaded() -> list[dict]:
+    """The models Ollama has in memory right now: name, bytes held, and how many of those are on the graphics card."""
     try:
         with urllib.request.urlopen(HOST + "/api/ps", timeout=10) as r:
-            return [m.get("name") or m.get("model") or "" for m in json.load(r).get("models", [])]
+            found = json.load(r).get("models", [])
     except (OSError, ValueError):
         return []
+    out = []
+    for m in found:
+        name = m.get("name") or m.get("model") or ""
+        if name:
+            out.append({"name": name, "size": int(m.get("size") or 0), "gpu": int(m.get("size_vram") or 0)})
+    return out
+
+
+def loaded_models() -> list[str]:
+    """Names of the models Ollama has in memory right now."""
+    return [m["name"] for m in loaded()]
+
+
+def load(model: str) -> None:
+    """Read a model into memory without asking it anything. Returns when it is ready; slow from a cold disk."""
+    req = urllib.request.Request(HOST + "/api/generate", data=json.dumps({"model": model}).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=900).read()
 
 
 _CAPS: dict[str, list] = {}
