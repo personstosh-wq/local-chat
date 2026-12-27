@@ -12,15 +12,16 @@ import '../widgets/message.dart';
 
 String shortModel(String name) => name.replaceFirst(':latest', '');
 
-const _unload = '\tunload';   // a menu value no model can have
 
-/// One line on what the laptop holds in memory, for the top of the model menu.
-String memoryLine(Chats c) {
-  if (c.loading.isNotEmpty) return 'Loading ${shortModel(c.loading)}...';
-  if (c.unloading) return 'Unloading...';
-  if (c.switchError.isNotEmpty) return c.switchError;
-  if (c.loaded.isEmpty) return 'No model in memory';
-  return 'In memory: ${[for (final m in c.loaded) shortModel('${m['name']}')].join(', ')}';
+/// One line on what a computer holds in memory, for the model menu.
+String memoryLine(Box b) {
+  if (b.online == false) return 'Disconnected';
+  if (b.loading.isNotEmpty) return 'Loading ${shortModel(b.loading)}...';
+  if (b.unloading) return 'Unloading...';
+  if (b.switchError.isNotEmpty) return b.switchError;
+  if (!b.canSwitch) return b.online == null ? 'Connecting...' : 'Connected';
+  if (b.loaded.isEmpty) return 'No model in memory';
+  return 'In memory: ${[for (final m in b.loaded) shortModel('${m['name']}')].join(', ')}';
 }
 
 class ChatScreen extends StatefulWidget {
@@ -176,57 +177,63 @@ class _ChatScreenState extends State<ChatScreen> {
             leading: widget.showMenu
                 ? IconButton(tooltip: 'Chats', icon: const Icon(Icons.menu), onPressed: () => Scaffold.of(this.context).openDrawer())
                 : null,
+            // A menu value is "computer id, tab, model name"; no model name means "unload what that computer holds".
             title: PopupMenuButton<String>(
               tooltip: 'Choose a model',
-              enabled: c.models.isNotEmpty && !c.running,
-              onOpened: c.seeMemory,   // the menu's first line and marks follow what comes back
-              onSelected: (m) async {
-                final wrong = m == _unload ? await c.switchTo('') : await c.choose(model: m);
+              enabled: c.boxes.any((b) => b.models.isNotEmpty) && !c.running,
+              onOpened: c.seeMemory,   // each computer's line and marks follow what comes back
+              onSelected: (v) async {
+                final cut = v.indexOf('\t'), mid = v.substring(0, cut), m = v.substring(cut + 1);
+                final wrong = m.isEmpty ? await c.switchTo('', on: c.boxOf(mid)) : await c.choose(model: m, machine: mid);
                 if (context.mounted) say(context, wrong);
               },
               itemBuilder: (_) => [
-                if (c.canSwitch)
-                  PopupMenuItem(
-                    enabled: false,
-                    height: 36,
-                    child: ListenableBuilder(
-                      listenable: c,
-                      builder: (_, __) => Text(memoryLine(c), style: t.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                    ),
-                  ),
-                for (final m in c.models)
-                  CheckedPopupMenuItem(
-                    value: '${m['name']}',
-                    checked: m['name'] == c.model,
-                    child: Row(children: [
-                      Flexible(child: Text('${shortModel('${m['name']}')}${m['sees'] == true ? '' : ' (text only)'}')),
-                      ListenableBuilder(
+                for (final b in c.boxes) ...[
+                  if (c.many && b != c.boxes.first) const PopupMenuDivider(),
+                  if (c.many || b.canSwitch)
+                    PopupMenuItem(
+                      enabled: false,
+                      height: 36,
+                      child: ListenableBuilder(
                         listenable: c,
-                        builder: (_, __) => c.isLoaded('${m['name']}')
-                            ? const Padding(padding: EdgeInsets.only(left: 8), child: Icon(Icons.memory, size: 18))
-                            : const SizedBox.shrink(),
+                        builder: (_, __) => Text(c.many ? '${b.name} \u00b7 ${memoryLine(b)}' : memoryLine(b),
+                            style: t.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
                       ),
-                    ]),
-                  ),
-                if (c.canSwitch) const PopupMenuDivider(),
-                if (c.canSwitch)
-                  PopupMenuItem(
-                    value: _unload,
-                    enabled: c.loaded.isNotEmpty && !c.switching,
-                    child: const Text('Unload from memory'),
-                  ),
+                    ),
+                  for (final m in b.models)
+                    CheckedPopupMenuItem(
+                      value: '${b.m.id}\t${m['name']}',
+                      checked: b == c.cur && m['name'] == c.model,
+                      child: Row(children: [
+                        Flexible(child: Text('${shortModel('${m['name']}')}${m['sees'] == true ? '' : ' (text only)'}')),
+                        ListenableBuilder(
+                          listenable: c,
+                          builder: (_, __) => b.isLoaded('${m['name']}')
+                              ? const Padding(padding: EdgeInsets.only(left: 8), child: Icon(Icons.memory, size: 18))
+                              : const SizedBox.shrink(),
+                        ),
+                      ]),
+                    ),
+                  if (b.canSwitch && !c.many) const PopupMenuDivider(),
+                  if (b.canSwitch)
+                    PopupMenuItem(
+                      value: '${b.m.id}\t',
+                      enabled: b.loaded.isNotEmpty && !b.switching,
+                      child: Text(c.many ? 'Unload from ${b.name}' : 'Unload from memory'),
+                    ),
+                ],
               ],
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                // The chip mark: the chosen model is in the laptop's memory. Busy: one is being loaded or unloaded.
+                // The chip mark: the chosen model is in its computer's memory. Busy: one is being loaded or unloaded.
                 if (c.canSwitch && c.switching)
                   const Padding(padding: EdgeInsets.only(right: 6), child: BusyMark(size: 14))
                 else if (c.canSwitch && c.isLoaded(c.model))
                   const Padding(padding: EdgeInsets.only(right: 6), child: Icon(Icons.memory, size: 18)),
                 Flexible(
-                  child: Text(c.model.isEmpty ? 'Local Chat' : shortModel(c.model),
+                  child: Text(c.model.isEmpty ? 'Local Chat' : '${shortModel(c.model)}${c.many ? ' \u00b7 ${c.cur.name}' : ''}',
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.titleMedium),
                 ),
-                if (c.models.isNotEmpty) const Icon(Icons.arrow_drop_down),
+                if (c.boxes.any((b) => b.models.isNotEmpty)) const Icon(Icons.arrow_drop_down),
               ]),
             ),
             actions: [

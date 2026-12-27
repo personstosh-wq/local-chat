@@ -1,5 +1,36 @@
 # Handoff
 
+## Two computers (app 1.0.9, service 1.3; Dec 27 2026)
+
+His ask: "we are going to have two machine running LLMs, my laptop and one of these radeon machine running windows.
+make the app so it's aware of the loaded models per machine." His three picks: ONE chat list for both computers;
+picking a model on the other computer starts a NEW chat there; each computer goes by its own name.
+
+- **Settings are a list of computers** (`AppStore.machines`, saved as JSON under `machines`): id, name (optional),
+  address, access code. Old settings (one `address` + `code`) count as the first computer, id `m1`, so nothing has to
+  be typed again. A Windows app that finds the service installed beside it adds "this computer" by itself (id
+  `local`, 127.0.0.1, code read from the service folder) and shows its code for the other devices; the other computer
+  is added under Settings, "Add a computer". So the app on the laptop can list the desktop and the other way round.
+- **`Api` is per computer** (`Api(machine)`), no longer static. **`Box`** in `chats.dart` holds one computer's side:
+  chats, models, web, online, loaded/loading/unloading. `Chats.I.cur` is the computer in use: the one the open chat
+  lives on (`chat['at']`, set by the app, never sent), else the one last chosen (`machine` in settings). The old
+  getters (`c.models`, `c.online`, `c.loaded`...) read `cur`, so most screens did not change.
+- **One list**: `Chats.I.list` joins every computer's chats, newest first; each row says its computer when there are
+  two. A computer that is off keeps its chats in the list from the copy on the device.
+- **Model menu**: per computer a line "name · In memory: X" (or Loading, Disconnected), its models, and "Unload
+  from name". Menu values are "id TAB model". `choose(model:, machine:)`: other computer than the open chat's means
+  the chat is left alone, a new empty one is opened there, a line says so, and only that computer is asked to load.
+  One model at a time is per computer: the two never unload each other.
+- **Bottom of the chat list**: one green/red line per computer.
+- **Standing instructions** are kept by each computer; with two, Settings has an "On" dropdown.
+- **Service 1.3** (`service/server.py`): `/v1/status` gained `name` (the computer's own name, `socket.gethostname()`),
+  and its messages say "this computer" instead of "the laptop". The app works with 1.2 too: it then shows the name
+  from the address. Each computer needs `service\install.ps1` run on it; the second one also needs Ollama, the
+  service's port carried by `tailscale serve` like the laptop's, and its own access code (never on the board).
+- Not built: moving a chat from one computer to the other. Attached files live on the computer they were sent to.
+- Tests: `chats_test.dart` runs two stand-in services (own names, own memory, new chat on the other, one off);
+  `look_test.dart` draws two computers on phone, E-ink and window (`look-*-two-*.png`). Not run on a device.
+
 ## Honest "Loading", connection line, Dec 27 2026 (Claude on linux-playground; app only)
 
 The owner's asks. No service change.

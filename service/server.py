@@ -23,6 +23,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,7 @@ from pathlib import Path
 
 import tools
 
-VERSION = "1.2"
+VERSION = "1.3"
 HERE = Path(__file__).resolve().parent
 PREFERRED = "gemma4:26b-a4b-it-qat"
 CONTEXTS = [8192, 16384, 32768]
@@ -532,7 +533,7 @@ class Run:
                         "(No more searches or pages are available for this message. Answer now from the results above.)"}]
             return None, ""
         except urllib.error.URLError:
-            return None, "Ollama is not running on the laptop. Start Ollama, then try again."
+            return None, "Ollama is not running on this computer. Start Ollama, then try again."
 
     def tool(self, call: dict) -> tuple[str, str]:
         name, args = call.get("name", ""), call.get("arguments") or {}
@@ -588,14 +589,14 @@ def switch_model(model: str, ctx: int = 16384) -> None:
     """Make `model` the one model in memory, or with "" empty the memory. Answers at once; the work goes on in its
     own thread and /status says how it stands. An answer asked for meanwhile waits its turn behind it."""
     if model and model not in [m["name"] for m in models()]:
-        raise Problem("That model is not on the laptop.", 404)
+        raise Problem("That model is not on this computer.", 404)
     with LOCK:
         if RUN and not RUN.over:
-            raise Problem("The laptop is still writing an answer. Wait for it, or stop it first.", 409)
+            raise Problem("This computer is still writing an answer. Wait for it, or stop it first.", 409)
         if SWITCH["busy"]:
-            raise Problem("The laptop is already changing models. Give it a moment.", 409)
+            raise Problem("This computer is already changing models. Give it a moment.", 409)
         if not GPU.acquire(blocking=False):
-            raise Problem("The laptop is busy with a recording. Try again when it is done.", 409)
+            raise Problem("This computer is busy with a recording. Try again when it is done.", 409)
         SWITCH.update(busy=True, model=model, error="")
     threading.Thread(target=_switch, args=(model, ctx if ctx in CONTEXTS else 16384), daemon=True).start()
 
@@ -619,7 +620,7 @@ def begin(c: dict, model: str, web: bool, ctx: int, compact: bool = False, think
     """Caller holds LOCK."""
     global RUN
     if RUN and not RUN.over:
-        raise Problem("The laptop is still writing another answer. Wait for it, or stop it first.", 409)
+        raise Problem("This computer is still writing another answer. Wait for it, or stop it first.", 409)
     RUN = Run(c, model, web, ctx, compact, think)
     threading.Thread(target=RUN.go, daemon=True).start()
     return RUN
@@ -632,18 +633,18 @@ def send(cid: str, d: dict) -> dict:
         if key and any(i.get("key") == key for i in c["shown"][-4:]):   # the same message again after a lost signal
             return public(c)
         if RUN and not RUN.over:
-            raise Problem("The laptop is still writing another answer. Wait for it, or stop it first.", 409)
+            raise Problem("This computer is still writing another answer. Wait for it, or stop it first.", 409)
         have = models()
         if not have:
-            raise Problem("Ollama is not running on the laptop, or it has no models.", 503)
+            raise Problem("Ollama is not running on this computer, or it has no models.", 503)
         model = d.get("model") or c.get("model") or have[0]["name"]
         if model not in [m["name"] for m in have]:
-            raise Problem(f"{model} is not on the laptop any more. Choose another model.")
+            raise Problem(f"{model} is not on this computer any more. Choose another model.")
         ctx = int(d.get("ctx") or c.get("ctx") or 16384)
         ctx = ctx if ctx in CONTEXTS else 16384
         web = bool(d.get("web"))
         if web and not tools.serper_key():
-            raise Problem("Web search has no key on the laptop.")
+            raise Problem("Web search has no key on this computer.")
         if d.get("retry"):
             if not c["shown"] or c["shown"][-1]["role"] != "assistant":
                 raise Problem("There is nothing to try again.")
@@ -658,7 +659,7 @@ def send(cid: str, d: dict) -> dict:
             for fid in d.get("files") or []:
                 f = FILES.get(str(fid))
                 if not f:
-                    raise Problem("An attached file is no longer on the laptop. Attach it again.")
+                    raise Problem("An attached file is no longer on this computer. Attach it again.")
                 if f["state"] != "ready":
                     raise Problem(f"{f['name']} is still being transcribed." if f["state"] == "working"
                                   else f"{f['name']} could not be transcribed. Remove it and send again.")
@@ -788,7 +789,7 @@ class Door(BaseHTTPRequestHandler):
             log("request: " + traceback.format_exc(limit=4).replace("\n", " | "))
             self.close_connection = True
             try:
-                self.answer({"error": f"The laptop service had a problem ({type(exc).__name__})."}, 500)
+                self.answer({"error": f"The Local Chat service had a problem ({type(exc).__name__})."}, 500)
             except OSError:
                 pass
 
@@ -807,7 +808,7 @@ class Door(BaseHTTPRequestHandler):
         match verb, path:
             case "GET", ["v1", "status"]:
                 run = RUN if RUN and not RUN.over else None
-                self.answer({"version": VERSION, "models": models(), "contexts": CONTEXTS, "web": bool(tools.serper_key()),
+                self.answer({"version": VERSION, "name": socket.gethostname(), "models": models(), "contexts": CONTEXTS, "web": bool(tools.serper_key()),
                              "busy": run.cid if run else "", "loaded": tools.loaded(),
                              "loading": SWITCH["model"] if SWITCH["busy"] else "",
                              "unloading": SWITCH["busy"] and not SWITCH["model"], "switch_error": SWITCH["error"]})
@@ -869,7 +870,7 @@ class Door(BaseHTTPRequestHandler):
                 self.answer(file_card(take_file(name, p)))
             case "GET", ["v1", "files", fid]:
                 if fid not in FILES:
-                    raise Problem("That file is no longer on the laptop.", 404)
+                    raise Problem("That file is no longer on this computer.", 404)
                 self.answer(file_card(FILES[fid]))
             case "DELETE", ["v1", "files", fid]:
                 f = FILES.pop(fid, None)

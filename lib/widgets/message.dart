@@ -55,7 +55,7 @@ class Written extends StatelessWidget {
   }
 }
 
-/// A picture that was sent, fetched from the laptop. Tap to see it large.
+/// A picture that was sent, fetched from the computer the chat is on. Tap to see it large.
 class Sent extends StatelessWidget {
   final String id;
   final double size;

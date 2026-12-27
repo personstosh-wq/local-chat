@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'store.dart';
 
-/// Something to show the person, in plain words. [status] is 0 when the laptop could not be reached at all.
+/// Something to show the person, in plain words. [status] is 0 when the computer could not be reached at all.
 class ApiError implements Exception {
   final String text;
   final int status;
@@ -15,27 +15,31 @@ class ApiError implements Exception {
   String toString() => text;
 }
 
-/// The wire to the service on the laptop.
+/// The wire to the service on one computer.
 class Api {
-  Api._();
+  final Machine m;
+  const Api(this.m);
   static final HttpClient _http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 20);
 
-  static Uri _uri(String path, [Map<String, String>? q]) {
-    final base = Uri.parse('${AppStore.address}/v1$path');
+  Uri _uri(String path, [Map<String, String>? q]) {
+    final base = Uri.parse('${m.url}/v1$path');
     return q == null ? base : base.replace(queryParameters: q);
   }
 
-  static Map<String, String> get headers => {'Authorization': 'Bearer ${AppStore.code}'};
+  Map<String, String> get headers => {'Authorization': 'Bearer ${m.code}'};
 
-  static ApiError _unreachable() => ApiError(
-      AppStore.onLaptop
-          ? 'The Local Chat service is not running on this laptop.'
-          : 'The laptop cannot be reached. It may be asleep, or Tailscale may be off on this phone.',
+  /// The name to say in a message before the computer has told us its own.
+  String get _who => m.name.isNotEmpty ? m.name : m.host;
+
+  ApiError _unreachable() => ApiError(
+      m.local
+          ? 'The Local Chat service is not running on this computer.'
+          : '$_who cannot be reached. It may be asleep or off, or Tailscale may be off on this device.',
       0);
 
-  static Future<HttpClientResponse> _open(String verb, String path,
+  Future<HttpClientResponse> _open(String verb, String path,
       {Map<String, String>? q, Object? json, File? file, Duration wait = const Duration(seconds: 40)}) async {
     try {
       final r = await _http.openUrl(verb, _uri(path, q));
@@ -57,7 +61,7 @@ class Api {
     }
   }
 
-  static Future<Uint8List> _bytes(HttpClientResponse r) async {
+  Future<Uint8List> _bytes(HttpClientResponse r) async {
     final b = BytesBuilder(copy: false);
     try {
       await for (final chunk in r.timeout(const Duration(seconds: 60))) {
@@ -69,19 +73,19 @@ class Api {
     return b.takeBytes();
   }
 
-  static Never _fail(int status, List<int> body) {
-    var text = 'The laptop answered with error $status.';
+  Never _fail(int status, List<int> body) {
+    var text = '$_who answered with error $status.';
     try {
       final j = jsonDecode(utf8.decode(body));
       if (j is Map && j['error'] is String) text = j['error'] as String;
     } catch (_) {
-      // Tailscale answers for the laptop when the service behind it is not running.
-      if (status == 502) text = 'The laptop is awake, but the Local Chat service on it is not running.';
+      // Tailscale answers for the computer when the service behind it is not running.
+      if (status == 502) text = '$_who is awake, but the Local Chat service on it is not running.';
     }
     throw ApiError(text, status);
   }
 
-  static Future<Map<String, dynamic>> call(String verb, String path,
+  Future<Map<String, dynamic>> call(String verb, String path,
       {Map<String, String>? q, Object? json, File? file, Duration wait = const Duration(seconds: 40)}) async {
     final r = await _open(verb, path, q: q, json: json, file: file, wait: wait);
     final body = await _bytes(r);
@@ -89,11 +93,11 @@ class Api {
     try {
       return jsonDecode(utf8.decode(body)) as Map<String, dynamic>;
     } catch (_) {
-      throw const ApiError('The laptop sent something this app does not understand. The address may be wrong.', 1);
+      throw ApiError('$_who sent something this app does not understand. The address may be wrong.', 1);
     }
   }
 
-  static Future<Uint8List> image(String id) async {
+  Future<Uint8List> image(String id) async {
     final r = await _open('GET', '/images/$id');
     final body = await _bytes(r);
     if (r.statusCode != 200) _fail(r.statusCode, body);
@@ -102,7 +106,7 @@ class Api {
 
   /// The answer as it is written. The service sends something at least every ten seconds, so a longer silence
   /// means the connection is gone.
-  static Stream<Map<String, dynamic>> events(String chat, String run, int from) async* {
+  Stream<Map<String, dynamic>> events(String chat, String run, int from) async* {
     final r = await _open('GET', '/chats/$chat/events', q: {'run': run, 'from': '$from'});
     if (r.statusCode != 200) _fail(r.statusCode, await _bytes(r));
     try {

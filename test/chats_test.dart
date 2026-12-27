@@ -1,4 +1,4 @@
-// The app's side of the wire, against a stand-in for the laptop's service.
+// The app's side of the wire, against stand-ins for the service on one computer and on two.
 import 'dart:convert';
 import 'dart:io';
 
@@ -161,6 +161,101 @@ void main() {
     expect(switches, isEmpty);
     expect(c.isLoaded('gemma'), true);
     expect(c.loading, '');
+  });
+
+  test('two computers: one list, each its own memory, and a model on the other opens a new chat there', () async {
+    final asked = <String>[], made = <String>[];
+    final two = await HttpServer.bind('127.0.0.1', 0);
+    addTearDown(() => two.close(force: true));
+    Map<String, dynamic> theirs(List<Object> shown) => {
+          'id': 'new00001', 'title': '', 'updated': 10, 'model': 'big', 'ctx': 16384, 'web': false, 'used': 0,
+          'shown': shown, 'running': false, 'run': '',
+        };
+    two.listen((r) async {
+      final body = await utf8.decodeStream(r);
+      void out(Object o, [int status = 200]) {
+        r.response.statusCode = status;
+        r.response.headers.contentType = ContentType.json;
+        r.response.write(jsonEncode(o));
+        r.response.close();
+      }
+
+      if (r.headers.value('authorization') != 'Bearer EFGH') return out({'error': 'The access code is not right.'}, 401);
+      final path = r.uri.path;
+      if (path == '/v1/status') {
+        return out({
+          'name': 'RADEON', 'models': [{'name': 'big', 'sees': true}], 'contexts': [8192, 16384], 'web': false,
+          'loaded': [if (asked.isNotEmpty && asked.last.isNotEmpty) {'name': asked.last, 'size': 1, 'gpu': 1}],
+          'loading': '', 'unloading': false, 'switch_error': '',
+        });
+      }
+      if (path == '/v1/model') {
+        asked.add('${(jsonDecode(body) as Map)['model']}');
+        return out({'loading': asked.last, 'unloading': false});
+      }
+      if (path == '/v1/chats' && r.method == 'GET') {
+        return out({'chats': [{'id': 'zzzz5678', 'title': 'On the big one', 'updated': 9, 'count': 2}]});
+      }
+      if (path == '/v1/chats') {
+        made.add('new');
+        return out(theirs([]));
+      }
+      if (path.endsWith('/send')) {
+        made.add('send');
+        return out(theirs([{'role': 'user', 'text': 'hello there'}]));
+      }
+      if (path.startsWith('/v1/chats/')) return out(theirs([{'role': 'user', 'text': 'hello there'}]));
+      out({'error': 'no'}, 404);
+    });
+    await AppStore.save({
+      'machines': jsonEncode([
+        {'id': 'a', 'name': '', 'address': 'http://127.0.0.1:${srv.port}', 'code': 'ABCD'},
+        {'id': 'b', 'name': '', 'address': 'http://127.0.0.1:${two.port}', 'code': 'EFGH'},
+      ]),
+    });
+    final c = Chats.I;
+    await c.refresh();
+    // Each says its own name; the one that says none goes by its address.
+    expect([for (final b in c.boxes) b.name], ['127.0.0.1', 'RADEON']);
+    expect([for (final x in c.list) '${x['id']}@${x['at']}'], ['zzzz5678@b', 'abcdef1234@a']);
+    expect(c.boxes[0].isLoaded('gemma'), true);
+    expect(c.boxes[1].loaded, isEmpty);
+
+    now = chat([{'role': 'user', 'text': 'hi'}]);
+    await c.open('abcdef1234');
+    expect(c.cur.m.id, 'a');
+    expect(c.model, 'gemma');
+    // A model on the other computer: this chat stays, a new one opens there, and only that computer loads anything.
+    expect(await c.choose(model: 'big', machine: 'b'), contains('new chat is open on RADEON'));
+    expect(c.chat, isNull);
+    expect(c.cur.m.id, 'b');
+    expect(c.model, 'big');
+    expect(asked, ['big']);
+    expect(switches, isEmpty);
+    for (var i = 0; i < 50 && (c.boxes[1].switching || !c.boxes[1].isLoaded('big')); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(c.boxes[1].isLoaded('big'), true);
+    expect(c.boxes[0].isLoaded('gemma'), true);   // the first computer still holds its own
+    expect(await c.send('hello there'), '');
+    expect(made, ['new', 'send']);
+    expect(sends, isEmpty);
+    expect(c.chat?['at'], 'b');
+    // Unloading one leaves the other alone.
+    expect(await c.switchTo('', on: c.boxes[0]), '');
+    expect(switches, ['']);
+    expect(asked, ['big']);
+    for (var i = 0; i < 80 && (c.boxes[0].switching || statusAsks < 2); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    // One computer off does not take the other with it, and its chats can still be seen.
+    c.fresh();
+    await two.close(force: true);
+    await c.refresh();
+    expect(c.boxes[0].online, true);
+    expect(c.boxes[1].online, false);
+    expect(c.boxes[1].offlineWhy, contains('RADEON cannot be reached'));
+    expect(c.list.any((x) => x['id'] == 'zzzz5678'), true);
   });
 
   test('a wrong code and a sleeping laptop are said in words', () async {

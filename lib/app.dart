@@ -63,7 +63,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || Chats.I.testing) return;
-    if (!AppStore.configured) AppStore.readLocalCode();
+    if (AppStore.localCode.isEmpty) AppStore.readLocalCode();
     Chats.I.refresh();
     UpdateService.maybeCheck();
   }

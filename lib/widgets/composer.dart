@@ -111,12 +111,12 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  /// On the laptop itself, asks before the model slows down an open photo program. The phone never asks.
+  /// On the computer that runs the models, asks before the model slows down an open photo program. The phone never asks.
   Future<bool> _cardIsOurs() async {
-    if (!AppStore.onLaptop || DateTime.now().isBefore(_photoOk)) return true;
+    if (!Chats.I.cur.m.local || DateTime.now().isBefore(_photoOk)) return true;
     List<String> open;
     try {
-      open = [for (final x in (await Api.call('GET', '/photo-apps'))['open'] as List) '$x'];
+      open = [for (final x in (await Chats.I.api.call('GET', '/photo-apps'))['open'] as List) '$x'];
     } on ApiError {
       return true; // sending will say what is wrong
     }
@@ -170,7 +170,7 @@ class _ComposerState extends State<Composer> {
         await mic.stop();
         return;
       }
-      unawaited(Api.call('POST', '/voice/ready').then((_) {}, onError: (_) {})); // loads while they speak
+      unawaited(Chats.I.api.call('POST', '/voice/ready').then((_) {}, onError: (_) {})); // loads while they speak
       _clock = Timer.periodic(const Duration(seconds: 1), (_) {
         setState(() => _seconds++);
         if (_seconds >= 300) _heard();
@@ -196,7 +196,7 @@ class _ComposerState extends State<Composer> {
       final path = await _mic?.stop();
       if (path != null) f = File(path);
       if (!keep || f == null) return;
-      final d = await Api.call('POST', '/voice', q: {'type': _desktop ? 'wav' : 'm4a'}, file: f, wait: const Duration(minutes: 5));
+      final d = await Chats.I.api.call('POST', '/voice', q: {'type': _desktop ? 'wav' : 'm4a'}, file: f, wait: const Duration(minutes: 5));
       final words = '${d['text'] ?? ''}'.trim();
       if (!mounted) return;
       if (words.isEmpty) {
@@ -308,7 +308,7 @@ class _ComposerState extends State<Composer> {
                 avatar: web || tight ? null : const Icon(Icons.public, size: 17),
                 showCheckmark: !tight,
                 labelPadding: tight ? tightPad : null,
-                tooltip: c.webReady ? 'Let the model search the web' : 'Web search is not set up on the laptop',
+                tooltip: c.webReady ? 'Let the model search the web' : 'Web search is not set up on that computer',
                 selected: web,
                 onSelected: c.webReady ? (v) => AppStore.save({'web': v ? 'yes' : 'no'}) : null,
               ),

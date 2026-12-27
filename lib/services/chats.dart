@@ -22,20 +22,26 @@ class Pending {
   Pending(this.name);
 }
 
-/// Everything the screens show. The laptop holds the chats; this keeps a copy of what was last seen, for reading
-/// while the laptop is asleep.
-class Chats extends ChangeNotifier {
-  Chats._();
-  static final Chats I = Chats._();
+/// One computer's side of things: its chats, its models, and what it holds in memory.
+class Box {
+  Machine m;
+  Box(this.m);
+  Api get api => Api(m);
 
-  bool testing = false;
+  /// The name it gave for itself, once it has answered.
+  String said = '';
+  String get name => m.name.isNotEmpty ? m.name : said.isNotEmpty ? said : m.host;
+
   List<Map<String, dynamic>> list = [];
   List<Map<String, dynamic>> models = [];
   List<int> contexts = const [8192, 16384, 32768];
   bool webReady = false;
 
-  // ---- what the laptop has in memory -------------------------------------------------
-  /// The models in the laptop's memory: name, size (bytes), gpu (bytes on the graphics card).
+  /// null until it has been asked once.
+  bool? online;
+  String offlineWhy = '';
+
+  /// The models in its memory: name, size (bytes), gpu (bytes on the graphics card).
   List<Map<String, dynamic>> loaded = [];
 
   /// The model being read into memory because this or another device asked; empty when none is.
@@ -43,70 +49,97 @@ class Chats extends ChangeNotifier {
   bool unloading = false;
   String switchError = '';
 
-  /// False with an older service, which does not say what is in memory: the app then shows none of this.
+  /// False with an older service, which does not say what is in memory: the app then shows none of that.
   bool canSwitch = false;
+  bool watching = false;
   bool get switching => loading.isNotEmpty || unloading;
-  bool isLoaded(String name) => loaded.any((m) => m['name'] == name);
+  bool isLoaded(String name) => loaded.any((x) => x['name'] == name);
+  bool has(String model) => models.any((x) => x['name'] == model);
 
-  void _memory(Map<String, dynamic> s) {
+  void memory(Map<String, dynamic> s) {
     canSwitch = s['loaded'] is List;
-    loaded = [for (final m in s['loaded'] as List? ?? const []) (m as Map).cast<String, dynamic>()];
+    loaded = [for (final x in s['loaded'] as List? ?? const []) (x as Map).cast<String, dynamic>()];
     loading = '${s['loading'] ?? ''}';
     unloading = s['unloading'] == true;
     switchError = '${s['switch_error'] ?? ''}';
     // "Loading" is only said while a model is really being read in, never for one that is already there.
     if (isLoaded(loading)) loading = '';
   }
+}
 
-  /// Asks the laptop afresh what it holds: a model leaves its memory by itself after sitting idle.
-  Future<void> seeMemory() async {
-    if (testing || !canSwitch) return;
-    try {
-      _memory(await Api.call('GET', '/status'));
-      notifyListeners();
-    } on ApiError catch (e) {
-      _down(e);
+/// Everything the screens show. The computers hold the chats; this keeps a copy of what was last seen, for reading
+/// while a computer is asleep.
+class Chats extends ChangeNotifier {
+  Chats._();
+  static final Chats I = Chats._();
+
+  bool testing = false;
+
+  // ---- the computers ------------------------------------------------------------------
+  final List<Box> _boxes = [];
+  int _seenSettings = -1;
+
+  /// One per computer in Settings, in that order. Never empty: before any is set up there is one that cannot answer.
+  List<Box> get boxes {
+    if (_seenSettings != AppStore.version.value || _boxes.isEmpty) {
+      _seenSettings = AppStore.version.value;
+      var all = AppStore.machines;
+      if (all.isEmpty) all = [Machine(id: '')];
+      final old = {for (final b in _boxes) b.m.id: b};
+      _boxes
+        ..clear()
+        ..addAll([for (final m in all) (old[m.id]?..m = m) ?? Box(m)]);
     }
+    return _boxes;
   }
 
-  /// Makes [name] the one model in the laptop's memory; with '' empties the memory. The laptop answers at once and
-  /// does the work after, so this then watches until it is done.
-  Future<String> switchTo(String name) async {
-    if (testing || !canSwitch) return '';
-    return _do(() async {
-      final r = await Api.call('POST', '/model', json: {'model': name, 'ctx': ctx});
-      loading = '${r['loading'] ?? ''}';
-      if (isLoaded(loading)) loading = '';
-      unloading = r['unloading'] == true;
-      switchError = '';
-      unawaited(_watchSwitch());
-    });
-  }
-
-  bool _watching = false;
-  Future<void> _watchSwitch() async {
-    if (_watching) return;
-    _watching = true;
-    try {
-      for (var i = 0; i < 450; i++) {   // a cold model can take minutes
-        _memory(await Api.call('GET', '/status'));
-        notifyListeners();
-        if (!switching) break;
-        await Future<void>.delayed(const Duration(seconds: 2));
-      }
-    } on ApiError catch (e) {
-      loading = '';
-      unloading = false;
-      _down(e);
-    } finally {
-      _watching = false;
-      notifyListeners();
+  Box? boxOf(String mid) {
+    for (final b in boxes) {
+      if (b.m.id == mid) return b;
     }
+    return null;
   }
 
-  /// null until the laptop has been asked once.
-  bool? online;
-  String offlineWhy = '';
+  /// The computer in use: the one the open chat lives on, or for a new chat the one last chosen.
+  Box get cur => boxOf('${chat?['at'] ?? ''}') ?? boxOf(AppStore.machine) ?? boxes.first;
+  Api get api => cur.api;
+  bool get many => boxes.length > 1;
+
+  /// The computer a chat in the list lives on.
+  Box _home(String cid) {
+    if (id == cid) return cur;
+    for (final b in boxes) {
+      if (b.list.any((c) => c['id'] == cid)) return b;
+    }
+    return cur;
+  }
+
+  // What the screens read is the computer in use. (The setters are for tests.)
+  List<Map<String, dynamic>> get models => cur.models;
+  set models(List<Map<String, dynamic>> v) => cur.models = v;
+  List<int> get contexts => cur.contexts;
+  bool get webReady => cur.webReady;
+  set webReady(bool v) => cur.webReady = v;
+  bool? get online => cur.online;
+  set online(bool? v) => cur.online = v;
+  String get offlineWhy => cur.offlineWhy;
+  List<Map<String, dynamic>> get loaded => cur.loaded;
+  set loaded(List<Map<String, dynamic>> v) => cur.loaded = v;
+  String get loading => cur.loading;
+  bool get unloading => cur.unloading;
+  bool get canSwitch => cur.canSwitch;
+  set canSwitch(bool v) => cur.canSwitch = v;
+  bool get switching => cur.switching;
+  bool isLoaded(String name) => cur.isLoaded(name);
+
+  /// Every chat on every computer, newest first. Each carries 'at': the id of its computer.
+  List<Map<String, dynamic>> get list {
+    final all = [for (final b in boxes) ...b.list];
+    if (many) all.sort((a, b) => ((b['updated'] as num?) ?? 0).compareTo((a['updated'] as num?) ?? 0));
+    return all;
+  }
+
+  set list(List<Map<String, dynamic>> v) => cur.list = v;
 
   /// The open chat; null means a new one that has not been sent yet.
   Map<String, dynamic>? chat;
@@ -134,7 +167,7 @@ class Chats extends ChangeNotifier {
 
   String get model {
     final names = [for (final m in models) '${m['name']}'];
-    for (final m in ['${chat?['model'] ?? ''}', AppStore.model]) {
+    for (final m in ['${chat?['model'] ?? ''}', AppStore.get('model@${cur.m.id}'), AppStore.model]) {
       if (m.isNotEmpty && (names.isEmpty || names.contains(m))) return m;
     }
     return names.isEmpty ? '' : names.first;
@@ -142,17 +175,88 @@ class Chats extends ChangeNotifier {
 
   int get ctx => (chat != null && (chat!['shown'] as List).isNotEmpty ? (chat!['ctx'] as num?)?.toInt() : null) ?? AppStore.ctx;
 
-  /// Choosing another model also asks the laptop to put it in memory in place of the one there, so only one is
-  /// ever held and the first answer does not wait for the swap. Returns what went wrong, or ''.
-  Future<String> choose({String? model, int? ctx}) async {
+  // ---- what a computer has in memory -------------------------------------------------
+  /// Asks afresh what is held: a model leaves memory by itself after sitting idle. All computers, or one.
+  Future<void> seeMemory([Box? only]) async {
+    if (testing) return;
+    await Future.wait([
+      for (final b in only == null ? boxes : [only])
+        if (b.canSwitch)
+          () async {
+            try {
+              b.memory(await b.api.call('GET', '/status'));
+            } on ApiError catch (e) {
+              _down(b, e);
+            }
+          }()
+    ]);
+    notifyListeners();
+  }
+
+  /// Makes [name] the one model in that computer's memory; with '' empties its memory. The computer answers at once
+  /// and does the work after, so this then watches until it is done.
+  Future<String> switchTo(String name, {Box? on}) async {
+    final b = on ?? cur;
+    if (testing || !b.canSwitch) return '';
+    return _do(b, () async {
+      final r = await b.api.call('POST', '/model', json: {'model': name, 'ctx': ctx});
+      b.loading = '${r['loading'] ?? ''}';
+      if (b.isLoaded(b.loading)) b.loading = '';
+      b.unloading = r['unloading'] == true;
+      b.switchError = '';
+      unawaited(_watchSwitch(b));
+    });
+  }
+
+  Future<void> _watchSwitch(Box b) async {
+    if (b.watching) return;
+    b.watching = true;
+    try {
+      for (var i = 0; i < 450; i++) {   // a cold model can take minutes
+        b.memory(await b.api.call('GET', '/status'));
+        notifyListeners();
+        if (!b.switching) break;
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    } on ApiError catch (e) {
+      b.loading = '';
+      b.unloading = false;
+      _down(b, e);
+    } finally {
+      b.watching = false;
+      notifyListeners();
+    }
+  }
+
+  /// Choosing another model also asks its computer to put it in memory in place of the one there, so only one is
+  /// ever held on a computer and the first answer does not wait for the swap. A model on another computer cannot
+  /// carry on a chat that lives here, so that starts a new chat there. Returns what to tell the person, or ''.
+  Future<String> choose({String? model, int? ctx, String? machine}) async {
+    var note = '';
+    final to = machine == null ? cur : (boxOf(machine) ?? cur);
+    if (model != null && to != cur) {
+      if (chat != null && shown.isNotEmpty) {
+        note = 'This chat stays on ${cur.name}. A new chat is open on ${to.name}.';
+      }
+      chat = null;
+      opening = false;
+      pending.clear();
+      await AppStore.save({'machine': to.m.id, 'open': ''});
+    }
     if (model != null) chat?['model'] = model;
     if (ctx != null) chat?['ctx'] = ctx;
-    await AppStore.save({if (model != null) 'model': model, if (ctx != null) 'ctx': '$ctx'});
+    await AppStore.save({
+      if (model != null) 'model': model,
+      if (model != null) 'model@${to.m.id}': model,
+      if (model != null) 'machine': to.m.id,
+      if (ctx != null) 'ctx': '$ctx',
+    });
     notifyListeners();
-    if (model == null || online != true || running || testing || !canSwitch) return '';
-    await seeMemory();   // what this app last saw may be old
-    if (online != true || loading == model || (isLoaded(model) && loaded.length == 1)) return '';
-    return switchTo(model);
+    if (model == null || to.online != true || running || testing || !to.canSwitch) return note;
+    await seeMemory(to);   // what this app last saw may be old
+    if (to.online != true || to.loading == model || (to.isLoaded(model) && to.loaded.length == 1)) return note;
+    final wrong = await switchTo(model, on: to);
+    return wrong.isNotEmpty ? wrong : note;
   }
 
   // ---- the copy on this device ----------------------------------------------------
@@ -175,79 +279,91 @@ class Chats extends ChangeNotifier {
     }
   }
 
-  // ---- talking to the laptop --------------------------------------------------------
-  void _down(ApiError e) {
+  // ---- talking to the computers ------------------------------------------------------
+  void _down(Box b, ApiError e) {
     if (!e.offline && e.status != 401 && e.status != 502) return;
-    online = false;
-    offlineWhy = e.text;
+    b.online = false;
+    b.offlineWhy = e.text;
     notifyListeners();
   }
 
   Future<void> start() async {
     final kept = await _kept('list');
-    if (kept is List && list.isEmpty) list = [for (final c in kept) (c as Map).cast<String, dynamic>()];
+    if (kept is List && list.isEmpty) {
+      for (final c in kept) {
+        final x = (c as Map).cast<String, dynamic>();
+        (boxOf('${x['at'] ?? ''}') ?? boxes.first).list.add(x);
+      }
+    }
     notifyListeners();
     await refresh();
     final last = AppStore.get('open');
     if (chat == null && last.isNotEmpty && list.any((c) => c['id'] == last)) await open(last);
   }
 
-  Future<void> refresh() async {
-    if (testing) return;
-    if (!AppStore.configured) {
-      online = false;
-      offlineWhy = 'Enter the access code in Settings to connect to the laptop.';
-      notifyListeners();
+  Future<void> _refreshBox(Box b) async {
+    if (b.m.code.isEmpty) {
+      b.online = false;
+      b.offlineWhy = 'Add the computer that runs the models in Settings: its address and access code.';
       return;
     }
     try {
-      final s = await Api.call('GET', '/status');
-      models = [for (final m in s['models'] as List) (m as Map).cast<String, dynamic>()];
-      contexts = [for (final c in s['contexts'] as List) (c as num).toInt()];
-      webReady = s['web'] == true;
-      _memory(s);
-      if (switching) unawaited(_watchSwitch());
-      final l = await Api.call('GET', '/chats');
-      list = [for (final c in l['chats'] as List) (c as Map).cast<String, dynamic>()];
-      online = true;
-      offlineWhy = '';
-      unawaited(_keep('list', list));
-      // While a chat is open, pick up what another device added to it.
-      if (chat != null && !running && !sending) await open(id, quiet: true);
-      notifyListeners();
+      final s = await b.api.call('GET', '/status');
+      b.said = '${s['name'] ?? ''}';
+      b.models = [for (final m in s['models'] as List) (m as Map).cast<String, dynamic>()];
+      b.contexts = [for (final c in s['contexts'] as List) (c as num).toInt()];
+      b.webReady = s['web'] == true;
+      b.memory(s);
+      if (b.switching) unawaited(_watchSwitch(b));
+      final l = await b.api.call('GET', '/chats');
+      b.list = [for (final c in l['chats'] as List) (c as Map).cast<String, dynamic>()..['at'] = b.m.id];
+      b.online = true;
+      b.offlineWhy = '';
     } on ApiError catch (e) {
-      _down(e);
+      _down(b, e);
     }
+  }
+
+  Future<void> refresh() async {
+    if (testing) return;
+    await Future.wait([for (final b in boxes) _refreshBox(b)]);
+    unawaited(_keep('list', list));
+    // While a chat is open, pick up what another device added to it.
+    if (chat != null && !running && !sending && cur.online == true) await open(id, quiet: true);
+    notifyListeners();
   }
 
   Future<void> open(String cid, {bool quiet = false}) async {
     if (cid.isEmpty) return;
+    final b = _home(cid);
     if (!quiet) {
       if (chat?['id'] != cid) {
         chat = null;
         opening = true;
+        pending.clear();
         notifyListeners();
         final kept = await _kept(cid);
         if (kept is Map && opening) {
-          chat = kept.cast<String, dynamic>();
+          chat = kept.cast<String, dynamic>()..['at'] = b.m.id;
           notifyListeners();
         }
       }
-      unawaited(AppStore.save({'open': cid}));
+      unawaited(AppStore.save({'open': cid, 'machine': b.m.id}));
     }
     try {
-      final c = await Api.call('GET', '/chats/$cid');
+      final c = await b.api.call('GET', '/chats/$cid');
       if (quiet && id != cid) return; // moved on meanwhile
+      c['at'] = b.m.id;
       chat = c;
-      online = true;
+      b.online = true;
       unawaited(_keep(cid, c));
-      if (c['running'] == true && runChat != cid) unawaited(_follow(cid, '${c['run']}'));
+      if (c['running'] == true && runChat != cid) unawaited(_follow(b, cid, '${c['run']}'));
     } on ApiError catch (e) {
       if (e.status == 404) {
         if (id == cid || !quiet) chat = null;
-        list.removeWhere((c) => c['id'] == cid);
+        b.list.removeWhere((c) => c['id'] == cid);
       }
-      _down(e);
+      _down(b, e);
     } finally {
       opening = false;
       notifyListeners();
@@ -266,10 +382,11 @@ class Chats extends ChangeNotifier {
   /// Sends a message. Returns '' or what went wrong; then the text stays in the box.
   Future<String> send(String text, {bool web = false, bool think = false, bool retry = false}) async {
     if (sending) return '';
-    if (pending.any((f) => f.state == 'sending')) return 'A file is still being sent to the laptop.';
+    final b = cur;
+    if (pending.any((f) => f.state == 'sending')) return 'A file is still being sent to ${b.name}.';
     if (pending.any((f) => f.state == 'working')) return 'A recording is still being transcribed.';
     if (pending.any((f) => f.state == 'failed')) return 'Remove the file that failed first.';
-    // The same words after a lost signal carry the same key, so the laptop knows it already has them.
+    // The same words after a lost signal carry the same key, so the computer knows it already has them.
     final sign = '$id|$text|${pending.map((f) => f.id).join(',')}';
     if (_keyText != sign || retry) {
       final r = Random.secure();
@@ -281,23 +398,24 @@ class Chats extends ChangeNotifier {
     try {
       final m = model, size = ctx;
       if (chat == null) {
-        chat = await Api.call('POST', '/chats');
+        chat = (await b.api.call('POST', '/chats'))..['at'] = b.m.id;
         _keyText = '$id|$text|${pending.map((f) => f.id).join(',')}';
-        unawaited(AppStore.save({'open': id}));
+        unawaited(AppStore.save({'open': id, 'machine': b.m.id}));
       }
       final cid = id;
-      final c = await Api.call('POST', '/chats/$cid/send', json: {
+      final c = await b.api.call('POST', '/chats/$cid/send', json: {
         'text': text, 'model': m, 'ctx': size, 'web': web, 'think': think, 'key': _key, 'retry': retry,
         'files': [for (final f in pending) f.id],
       });
+      c['at'] = b.m.id;
       pending.clear();
       _keyText = '';
-      online = true;
+      b.online = true;
       if (id == cid) chat = c;
-      if (c['running'] == true) unawaited(_follow(cid, '${c['run']}'));
+      if (c['running'] == true) unawaited(_follow(b, cid, '${c['run']}'));
       return '';
     } on ApiError catch (e) {
-      _down(e);
+      _down(b, e);
       return e.text;
     } finally {
       sending = false;
@@ -306,7 +424,7 @@ class Chats extends ChangeNotifier {
   }
 
   /// Reads the answer as it is written, and comes back to it after a lost connection.
-  Future<void> _follow(String cid, String run) async {
+  Future<void> _follow(Box b, String cid, String run) async {
     if (runChat == cid) return;
     runChat = cid;
     reply = '';
@@ -318,7 +436,8 @@ class Chats extends ChangeNotifier {
     var over = false;
     while (!over && runChat == cid) {
       try {
-        await for (final e in Api.events(cid, run, seen)) {
+        await for (final e in b.api.events(cid, run, seen)) {
+          if (runChat != cid) break;   // the person went to an answer on another computer
           misses = 0;
           if (e['t'] == 'wait') continue;
           seen++;
@@ -339,82 +458,95 @@ class Chats extends ChangeNotifier {
           }
           notifyListeners();
         }
-        if (!over) throw const ApiError('', 0);
+        if (!over && runChat == cid) throw const ApiError('', 0);
       } on ApiError catch (e) {
         if (!e.offline && e.status != 502) break; // finished and gone: the chat has it
-        info = 'Reconnecting. The laptop keeps writing.';
+        info = 'Reconnecting. ${b.name} keeps writing.';
         notifyListeners();
         if (++misses > 60) break;
         await Future<void>.delayed(Duration(seconds: min(misses, 5)));
       }
     }
     if (id == cid) await open(cid, quiet: true);
-    runChat = '';
-    reply = '';
-    thought = '';
-    info = '';
-    notes = [];
+    if (runChat == cid) {
+      runChat = '';
+      reply = '';
+      thought = '';
+      info = '';
+      notes = [];
+    }
     notifyListeners();
     unawaited(refresh());
   }
 
-  Future<String> _do(Future<void> Function() work) async {
+  Future<String> _do(Box b, Future<void> Function() work) async {
     try {
       await work();
       return '';
     } on ApiError catch (e) {
-      _down(e);
+      _down(b, e);
       return e.text;
     } finally {
       notifyListeners();
     }
   }
 
-  Future<String> stop() => _do(() => Api.call('POST', '/chats/$id/stop'));
+  Future<String> stop() => _do(cur, () => api.call('POST', '/chats/$id/stop'));
 
-  Future<String> compact() => _do(() async {
-        final c = await Api.call('POST', '/chats/$id/compact');
-        chat = c;
-        if (c['running'] == true) unawaited(_follow(id, '${c['run']}'));
-      });
+  Future<String> compact() {
+    final b = cur;
+    return _do(b, () async {
+      final c = await b.api.call('POST', '/chats/$id/compact');
+      c['at'] = b.m.id;
+      chat = c;
+      if (c['running'] == true) unawaited(_follow(b, id, '${c['run']}'));
+    });
+  }
 
-  Future<String> rename(String cid, String title) => _do(() async {
-        await Api.call('PUT', '/chats/$cid', json: {'title': title});
-        if (id == cid) chat!['title'] = title;
-        for (final c in list) {
-          if (c['id'] == cid) c['title'] = title;
-        }
-      });
+  Future<String> rename(String cid, String title) {
+    final b = _home(cid);
+    return _do(b, () async {
+      await b.api.call('PUT', '/chats/$cid', json: {'title': title});
+      if (id == cid) chat!['title'] = title;
+      for (final c in b.list) {
+        if (c['id'] == cid) c['title'] = title;
+      }
+    });
+  }
 
-  Future<String> delete(String cid) => _do(() async {
-        await Api.call('DELETE', '/chats/$cid');
-        list.removeWhere((c) => c['id'] == cid);
-        if (id == cid) fresh();
-        try {
-          await _copy(cid).delete();
-        } catch (_) {}
-      });
+  Future<String> delete(String cid) {
+    final b = _home(cid);
+    return _do(b, () async {
+      await b.api.call('DELETE', '/chats/$cid');
+      b.list.removeWhere((c) => c['id'] == cid);
+      if (id == cid) fresh();
+      try {
+        await _copy(cid).delete();
+      } catch (_) {}
+    });
+  }
 
   // ---- files --------------------------------------------------------------------------
   Future<String> attach(File file, {String? name}) async {
     final f = Pending(name ?? p.basename(file.path));
+    final b = cur;
     pending.add(f);
     notifyListeners();
-    return _do(() async {
+    return _do(b, () async {
       try {
-        var d = await Api.call('POST', '/files', q: {'name': f.name}, file: file, wait: const Duration(minutes: 5));
+        var d = await b.api.call('POST', '/files', q: {'name': f.name}, file: file, wait: const Duration(minutes: 5));
         f.id = '${d['id']}';
         _file(f, d);
         while (f.state == 'working' && !f.dropped) {
           await Future<void>.delayed(const Duration(seconds: 2));
           try {
-            d = await Api.call('GET', '/files/${f.id}');
+            d = await b.api.call('GET', '/files/${f.id}');
             _file(f, d);
           } on ApiError catch (e) {
             if (!e.offline) rethrow; // a lost signal is not a lost recording
           }
         }
-        if (f.dropped) await Api.call('DELETE', '/files/${f.id}');
+        if (f.dropped) await b.api.call('DELETE', '/files/${f.id}');
         if (f.state == 'failed') {
           pending.remove(f);
           throw ApiError('${f.name} could not be transcribed: ${d['error']}', 1);
@@ -439,19 +571,23 @@ class Chats extends ChangeNotifier {
     f.dropped = true;
     pending.remove(f);
     notifyListeners();
-    if (f.id.isNotEmpty && f.state != 'working') unawaited(_do(() => Api.call('DELETE', '/files/${f.id}')));
+    final b = cur;
+    if (f.id.isNotEmpty && f.state != 'working') unawaited(_do(b, () => b.api.call('DELETE', '/files/${f.id}')));
   }
 
   // ---- pictures, kept in memory while the app is open -------------------------------------
   final Map<String, Future<Uint8List>> _pics = {};
-  Future<Uint8List> picture(String iid) => _pics.putIfAbsent(iid, () async {
-        try {
-          return await Api.image(iid);
-        } catch (_) {
-          unawaited(Future<void>.delayed(const Duration(seconds: 5), () => _pics.remove(iid)));
-          rethrow;
-        }
-      });
+  Future<Uint8List> picture(String iid) {
+    final b = cur, key = '${b.m.id}/$iid';
+    return _pics.putIfAbsent(key, () async {
+      try {
+        return await b.api.image(iid);
+      } catch (_) {
+        unawaited(Future<void>.delayed(const Duration(seconds: 5), () => _pics.remove(key)));
+        rethrow;
+      }
+    });
+  }
 
   /// For tests.
   void changed() => notifyListeners();

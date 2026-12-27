@@ -38,7 +38,7 @@ Future<void> deleteChat(BuildContext context, String id, String title) async {
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('Delete this chat?'),
-      content: Text('"$title" goes from the phone and the laptop.'),
+      content: Text('"$title" goes from this device and from the computer it is on.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
@@ -95,7 +95,9 @@ class ChatList extends StatelessWidget {
                         dense: true,
                         selected: c.id == id,
                         title: Text(title.isEmpty ? 'Untitled' : title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(c.runChat == id ? 'Writing an answer...' : whenText(x['updated'] as num?)),
+                        subtitle: Text(c.runChat == id
+                            ? 'Writing an answer...'
+                            : '${whenText(x['updated'] as num?)}${c.many ? ' \u00b7 ${c.boxOf('${x['at']}')?.name ?? ''}' : ''}'),
                         onTap: () {
                           close();
                           c.open(id);
@@ -113,20 +115,28 @@ class ChatList extends StatelessWidget {
                   ),
           ),
           const Divider(height: 1),
-          // The computer itself: green when it answers, red when it does not. A tap opens Settings.
-          ListTile(
-            dense: true,
-            leading: Icon(c.online == false ? Icons.cloud_off_outlined : Icons.laptop, color: _mark(c.online)),
-            title: Text(
-              c.online == null ? 'Connecting...' : c.online! ? 'Connected' : 'Disconnected',
-              style: TextStyle(color: _mark(c.online), fontWeight: FontWeight.w600),
+          // Each computer: green when it answers, red when it does not. A tap opens Settings.
+          for (final b in c.boxes)
+            ListTile(
+              dense: true,
+              visualDensity: c.many ? const VisualDensity(vertical: -3) : null,
+              leading: Icon(b.online == false ? Icons.cloud_off_outlined : Icons.laptop, color: _mark(b.online)),
+              title: c.many
+                  ? Text.rich(
+                      TextSpan(children: [
+                        TextSpan(text: '${b.name}  '),
+                        TextSpan(text: _word(b.online), style: TextStyle(color: _mark(b.online), fontWeight: FontWeight.w600)),
+                      ]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    )
+                  : Text(_word(b.online), style: TextStyle(color: _mark(b.online), fontWeight: FontWeight.w600)),
+              trailing: b == c.boxes.last ? const Icon(Icons.settings_outlined, size: 20) : null,
+              onTap: () {
+                close();
+                onSettings();
+              },
             ),
-            trailing: const Icon(Icons.settings_outlined, size: 20),
-            onTap: () {
-              close();
-              onSettings();
-            },
-          ),
         ]);
       },
     );
@@ -136,3 +146,5 @@ class ChatList extends StatelessWidget {
 /// Green for a computer that answers, red for one that does not. No color on E-ink or before the first try.
 Color? _mark(bool? online) =>
     Look.eink || online == null ? null : online ? const Color(0xFF2EAD4B) : const Color(0xFFE5484D);
+
+String _word(bool? online) => online == null ? 'Connecting...' : online ? 'Connected' : 'Disconnected';

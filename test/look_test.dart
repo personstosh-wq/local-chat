@@ -1,5 +1,6 @@
 // Draws the screens on a phone, in a window and on e-ink, and checks that nothing overflows.
 // Set LOOK_DIR to a folder to also save the pictures there.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -102,6 +103,105 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('Access code'), findsWidgets);
       await picture('settings');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  // Two computers: both in the model menu, in the chat list and in Settings, with nothing running off the screen.
+  for (final (name, theme, size) in [
+    ('phone', 'dark_blue', const Size(384, 824)),
+    ('eink', 'eink', const Size(320, 533)),
+    ('window', 'dark_blue', const Size(1280, 800)),
+  ]) {
+    testWidgets('two computers fit: $name', (tester) async {
+      await tester.runAsync(_fonts);
+      tester.view.physicalSize = size * 2;
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      AppStore.forTest(Directory.systemTemp, {
+        'theme': theme, 'web': 'yes', 'think': 'yes', 'machine': 'a',
+        'machines': jsonEncode([
+          {'id': 'a', 'name': '', 'address': 'http://laptop-7:8484', 'code': 'ABCD'},
+          {'id': 'b', 'name': '', 'address': 'http://radeon-pc:8484', 'code': 'EFGH'},
+        ]),
+      });
+      final c = Chats.I..testing = true;
+      c.chat = null;
+      expect(c.boxes.length, 2);
+      final one = c.boxes[0], two = c.boxes[1];
+      one
+        ..said = 'LAPTOP-7'
+        ..online = true
+        ..canSwitch = true
+        ..webReady = true
+        ..models = [{'name': 'gemma4:26b-a4b-it-qat', 'sees': true, 'thinks': true}, {'name': 'gemma4:e4b', 'sees': true}]
+        ..loaded = [{'name': 'gemma4:26b-a4b-it-qat', 'size': 1, 'gpu': 1}]
+        ..list = [{'id': 'aaaaaaaa1', 'title': 'Photographing the lighthouse at sunrise with a very long title', 'updated': 1798000000, 'count': 2, 'at': 'a'}];
+      two
+        ..said = 'RADEON-PC'
+        ..online = false
+        ..offlineWhy = 'RADEON-PC cannot be reached. It may be asleep or off, or Tailscale may be off on this device.'
+        ..canSwitch = true
+        ..models = [{'name': 'qwen3-coder:30b', 'sees': false}]
+        ..loaded = []
+        ..list = [{'id': 'bbbbbbbb1', 'title': 'Generator maintenance', 'updated': 1797000000, 'count': 4, 'at': 'b'}];
+      c.chat = {
+        'id': 'aaaaaaaa1', 'at': 'a', 'title': 'Lighthouse', 'model': 'gemma4:26b-a4b-it-qat', 'ctx': 16384, 'used': 11000,
+        'shown': [
+          {'role': 'user', 'text': 'How should I shoot the lighthouse?', 'files': <Object>[], 'notes': <String>[]},
+          {'role': 'assistant', 'text': _answer, 'model': 'gemma4:26b-a4b-it-qat', 'seconds': 14.2, 'notes': <String>[]},
+        ],
+      };
+      final key = GlobalKey();
+      await tester.pumpWidget(RepaintBoundary(key: key, child: const LocalChatApp()));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      Future<void> picture(String screen) async {
+        final out = Platform.environment['LOOK_DIR'] ?? '';
+        if (out.isEmpty) return;
+        await tester.runAsync(() async {
+          final img = await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage(pixelRatio: 2);
+          final png = await img.toByteData(format: ui.ImageByteFormat.png);
+          await File(p.join(out, 'look-$name-two-$screen.png')).writeAsBytes(png!.buffer.asUint8List());
+        });
+      }
+
+      await picture('chat');
+      await tester.tap(find.byTooltip('Choose a model'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      // Each computer has its own line, its own models and its own unload.
+      expect(find.text('LAPTOP-7 \u00b7 In memory: gemma4:26b-a4b-it-qat'), findsOneWidget);
+      expect(find.text('RADEON-PC \u00b7 Disconnected'), findsOneWidget);
+      expect(find.text('Unload from LAPTOP-7'), findsOneWidget);
+      expect(find.text('Unload from RADEON-PC'), findsOneWidget);
+      expect(find.textContaining('qwen3-coder:30b'), findsOneWidget);
+      await picture('models');
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      if (name != 'window') {
+        await tester.tap(find.byTooltip('Chats'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await picture('list');
+      }
+      // One list for both, each chat marked with its computer; one line per computer at the bottom.
+      expect(find.text('Generator maintenance'), findsOneWidget);
+      expect(find.textContaining('RADEON-PC', findRichText: true), findsWidgets);
+      expect(find.textContaining('Disconnected', findRichText: true), findsWidgets);
+      await tester.tap(find.byIcon(Icons.cloud_off_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('Computers'), findsOneWidget);
+      expect(find.text('Access code'), findsWidgets);
+      await picture('settings');
+      await tester.drag(find.byType(ListView).last, const Offset(0, -420));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Add a computer'), findsOneWidget);
+      await picture('settings-2');
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
     });
