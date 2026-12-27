@@ -1,5 +1,19 @@
 # Handoff
 
+## 1.0.3, Dec 27 2026: first build (Claude on linux-playground)
+
+Taken over from windows-laptop. Version is 1.0.<run number>; runs 1 and 2 failed or were cancelled, 3 is the first good one.
+
+- **Signing key** made on the Linux box, not the laptop: NAS `Claude Files/local-chat/keystore/` (PKCS12, alias `upload`,
+  password beside it). The two repo secrets hold the same. Certificate SHA-256 starts `e3630512`. If the laptop also has a
+  key folder `Apps\Local Chat Signing`, it was never used for a build and can go.
+- **Fixed to get a build:** `platform/windows/app_icon.ico` was missing (`.gitignore` hid it; the rule is now `/windows/`),
+  and the stand-in service in `test/chats_test.dart` detached the socket after sending headers, which Dart refuses.
+- Analyzer clean (3 infos), 6 tests pass, look pictures drawn for E-ink, phone and window. Pinned packages all resolved.
+- Staged: NAS `Claude Files/local-chat/latest/` and the updater manifest (`~/bin/update_manifest.py` on the box).
+- **Not run on any device.** `record` on Windows, the paste override in the composer and the camera path are unproven.
+- Still to do: first run on the phone and on the laptop, then retire `local_chat.pyw` (ask the owner first).
+
 ## 1.0, Dec 27 2026 (Claude on windows-laptop)
 
 First version. Replaces the Python window `Apps\Local Chat\local_chat.pyw`, whose file, web and model code lives on in
