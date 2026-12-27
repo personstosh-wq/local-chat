@@ -584,7 +584,7 @@ def models() -> list[dict]:
 SWITCH = {"busy": False, "model": "", "error": ""}
 
 
-def switch_model(model: str) -> None:
+def switch_model(model: str, ctx: int = 16384) -> None:
     """Make `model` the one model in memory, or with "" empty the memory. Answers at once; the work goes on in its
     own thread and /status says how it stands. An answer asked for meanwhile waits its turn behind it."""
     if model and model not in [m["name"] for m in models()]:
@@ -597,15 +597,15 @@ def switch_model(model: str) -> None:
         if not GPU.acquire(blocking=False):
             raise Problem("The laptop is busy with a recording. Try again when it is done.", 409)
         SWITCH.update(busy=True, model=model, error="")
-    threading.Thread(target=_switch, args=(model,), daemon=True).start()
+    threading.Thread(target=_switch, args=(model, ctx if ctx in CONTEXTS else 16384), daemon=True).start()
 
 
-def _switch(model: str) -> None:   # holds GPU, taken by switch_model
+def _switch(model: str, ctx: int) -> None:   # holds GPU, taken by switch_model
     awake(True)
     try:
         tools.unload_others(model)
         if model and model not in tools.loaded_models():
-            tools.load(model)
+            tools.load(model, ctx)
     except Exception as exc:
         log("switch: " + traceback.format_exc(limit=3).replace("\n", " | "))
         SWITCH["error"] = f"{model or 'The model'} could not be {'loaded' if model else 'unloaded'}: {exc}"
@@ -812,7 +812,12 @@ class Door(BaseHTTPRequestHandler):
                              "loading": SWITCH["model"] if SWITCH["busy"] else "",
                              "unloading": SWITCH["busy"] and not SWITCH["model"], "switch_error": SWITCH["error"]})
             case "POST", ["v1", "model"]:
-                switch_model(str(self.json_body().get("model") or ""))
+                body = self.json_body()
+                try:
+                    ctx = int(body.get("ctx") or 16384)
+                except (TypeError, ValueError):
+                    ctx = 16384
+                switch_model(str(body.get("model") or ""), ctx)
                 self.answer({"loading": SWITCH["model"] if SWITCH["busy"] else "",
                              "unloading": SWITCH["busy"] and not SWITCH["model"]})
             case "GET", ["v1", "photo-apps"]:

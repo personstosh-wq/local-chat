@@ -61,7 +61,7 @@ class Chats extends ChangeNotifier {
   Future<String> switchTo(String name) async {
     if (testing || !canSwitch) return '';
     return _do(() async {
-      final r = await Api.call('POST', '/model', json: {'model': name});
+      final r = await Api.call('POST', '/model', json: {'model': name, 'ctx': ctx});
       loading = '${r['loading'] ?? ''}';
       unloading = r['unloading'] == true;
       switchError = '';

@@ -12,6 +12,9 @@ swap to it, with only one in memory at a time.
   send was already there (`unload_others`) and is unchanged.
   **Run on the Linux box against a stand-in for Ollama only (14 checks), not against real Ollama.** The laptop's agent
   needs to pull, run `service\install.ps1`, and try one load, one swap and one unload with real models.
+- **Changed by windows-laptop the same day:** `POST /v1/model` also takes `ctx`, and the app sends its memory size
+  (`Chats.switchTo`). Without it the model was read in at Ollama's own size and read in again on the first message.
+  The Dart line is not compiled.
 - **App**: tap the model name. The menu's first line says what is in memory and how big; the loaded model has a chip
   mark; "Unload from memory" is at the bottom. Choosing a model that is not loaded asks the laptop to swap to it right
   away (`Chats.choose` then `switchTo`, watched every 2 s until done). The top bar shows the chip mark when the chosen

@@ -206,9 +206,11 @@ def loaded_models() -> list[str]:
     return [m["name"] for m in loaded()]
 
 
-def load(model: str) -> None:
-    """Read a model into memory without asking it anything. Returns when it is ready; slow from a cold disk."""
-    req = urllib.request.Request(HOST + "/api/generate", data=json.dumps({"model": model}).encode("utf-8"),
+def load(model: str, ctx: int = 16384) -> None:
+    """Read a model into memory without asking it anything. Returns when it is ready; slow from a cold disk.
+    The memory size must be the one the chat will use: Ollama reads the model in again when it differs."""
+    req = urllib.request.Request(HOST + "/api/generate",
+                                 data=json.dumps({"model": model, "options": {"num_ctx": ctx}}).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=900).read()
 
