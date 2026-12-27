@@ -1,0 +1,32 @@
+
+// === Added by CI: release signing ===
+// If android/key.properties exists, sign release builds with the release
+// keystore so every build shares one stable signature (this is what lets you
+// install updates in place across iterations). If it is absent, fall back to
+// debug signing so the project still builds green without any secrets.
+def keystorePropertiesFile = rootProject.file("key.properties")
+def keystoreProperties = new Properties()
+def hasKeystore = keystorePropertiesFile.exists()
+if (hasKeystore) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
+android {
+    if (hasKeystore) {
+        signingConfigs {
+            create("release") {
+                keyAlias = keystoreProperties["keyAlias"]
+                keyPassword = keystoreProperties["keyPassword"]
+                storeFile = file(keystoreProperties["storeFile"])
+                storePassword = keystoreProperties["storePassword"]
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            signingConfig = hasKeystore
+                ? signingConfigs.getByName("release")
+                : signingConfigs.getByName("debug")
+        }
+    }
+}

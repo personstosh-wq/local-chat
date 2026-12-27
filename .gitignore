@@ -1,0 +1,9 @@
+.dart_tool/
+build/
+android/
+windows/
+.flutter-plugins*
+pubspec.lock
+*.iml
+__pycache__/
+service/data/

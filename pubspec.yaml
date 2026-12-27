@@ -1,0 +1,33 @@
+name: local_chat
+description: Local Chat - talk to the models on the laptop, from the phone or from Windows.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  path_provider: ^2.1.4
+  # The in-app updater
+  crypto: ^3.0.3
+  path: ^1.8.3
+  xml: ^6.5.0
+  # Choosing photos and documents. Pinned: 12 and later need a newer Dart.
+  file_picker: 8.3.7
+  # The microphone. The same one Casebook uses.
+  record: ^6.2.0
+  # Drawing the model's Markdown. Pinned: the last ones for this Flutter.
+  flutter_markdown: 0.7.4+3
+  markdown: ^7.2.2
+  # Windows: files dropped on the window.
+  desktop_drop: 0.4.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,191 @@
+name: Build Local Chat
+
+on:
+  workflow_dispatch:
+
+jobs:
+  # ------------------------------------------------------------ Android APK
+  android:
+    runs-on: [self-hosted, linux, x64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Pinned: 3.27 still generates GROOVY android templates, which the
+          # signing overlay below appends to. See the trap note in mBeeper's
+          # workflow before raising this.
+          flutter-version: '3.27.0'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Generate Android platform files
+        run: |
+          flutter create --platforms=android --org com.tosh --project-name local_chat .
+          rm -f test/widget_test.dart   # the template's sample test
+
+      - name: Apply Android overlay
+        run: |
+          cp platform/android-overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          mkdir -p android/app/src/main/kotlin/com/tosh/local_chat
+          cp platform/android-overlay/kotlin/*.kt android/app/src/main/kotlin/com/tosh/local_chat/
+          mkdir -p android/app/src/main/res/xml
+          cp platform/android-overlay/res/xml/*.xml android/app/src/main/res/xml/
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp platform/android-overlay/res/mipmap-$d/ic_launcher.png android/app/src/main/res/mipmap-$d/ic_launcher.png
+          done
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          if [ -f android/app/build.gradle.kts ]; then
+            echo "::error::Kotlin DSL project: the Groovy overlays cannot be applied."
+            exit 1
+          fi
+          # FileProvider, for the in-app updater.
+          printf '\ndependencies {\n    implementation "androidx.core:core-ktx:1.13.1"\n}\n' >> android/app/build.gradle
+          # The permission calls in MainActivity need Android 7 (API 24) or later.
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle
+          grep -n 'minSdk' android/app/build.gradle
+          sed -i "s/ext.kotlin_version = .*/ext.kotlin_version = '1.9.24'/" android/build.gradle || true
+          sed -i "s/id 'org.jetbrains.kotlin.android' version '[^']*'/id 'org.jetbrains.kotlin.android' version '1.9.24'/" android/settings.gradle || true
+
+      # The app updates itself, so a build signed with any other key is worse
+      # than no build: the phone would refuse it. No fallback to debug signing.
+      - name: Configure signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          cat platform/android-overlay/signing.gradle >> android/app/build.gradle
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Signing secrets are not set: refusing to make a debug-signed build."
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release-keystore.jks
+          {
+            echo "storeFile=release-keystore.jks"
+            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=upload"
+            echo "keyPassword=$ANDROID_KEYSTORE_PASSWORD"
+          } > android/key.properties
+
+      - name: Stamp build version
+        run: echo "const String kAppVersion = 'v1.0.${{ github.run_number }}';" > lib/build_info.dart
+
+      - run: flutter pub get
+
+      - name: Analyze (errors fail the build)
+        run: flutter analyze --no-fatal-warnings --no-fatal-infos lib test
+
+      # Draws the screens (E-ink, phone, window) and fails on an overflow.
+      - name: Look pictures
+        env:
+          LOOK_DIR: ${{ github.workspace }}/look
+        run: |
+          mkdir -p look
+          flutter test
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-chat-look
+          path: look/
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Build release APK
+        run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
+
+      - name: Rename APK with version
+        run: |
+          mkdir -p artifact
+          cp build/app/outputs/flutter-apk/app-release.apk artifact/local-chat-v1.0.${{ github.run_number }}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-chat-android-v1.0.${{ github.run_number }}
+          path: artifact/local-chat-v1.0.${{ github.run_number }}.apk
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Remove signing files
+        if: always()
+        run: rm -f android/key.properties android/app/release-keystore.jks
+
+  # ---------------------------------------------------------------- Windows
+  windows:
+    runs-on: [self-hosted, windows, x64]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # GitHub's Windows machine no longer has unzip in bash, and the Flutter
+      # setup step calls it. This stands in, using the tar that ships with Windows.
+      - name: Provide unzip
+        run: |
+          if ! command -v unzip > /dev/null; then
+            mkdir -p "$RUNNER_TEMP/shim"
+            cat > "$RUNNER_TEMP/shim/unzip" << 'SHIM'
+          #!/usr/bin/env bash
+          dest=.
+          file=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest="$2"; shift ;;
+              -*) ;;
+              *) file="$1" ;;
+            esac
+            shift
+          done
+          mkdir -p "$dest"
+          /c/Windows/System32/tar.exe -xf "$(cygpath -w "$file")" -C "$(cygpath -w "$dest")"
+          SHIM
+            sed -i 's/^          //' "$RUNNER_TEMP/shim/unzip"
+            chmod +x "$RUNNER_TEMP/shim/unzip"
+            cygpath -w "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
+          fi
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.27.0'
+
+      - name: Generate Windows platform files
+        run: |
+          flutter create --platforms=windows --org com.tosh --project-name local_chat .
+          rm -f test/widget_test.dart
+          cp platform/windows/app_icon.ico windows/runner/resources/app_icon.ico
+          sed -i 's/L"local_chat"/L"Local Chat"/' windows/runner/main.cpp
+          sed -i 's/Win32Window::Size size(1280, 720);/Win32Window::Size size(1200, 820);/' windows/runner/main.cpp
+          grep -n 'Local Chat\|Size size' windows/runner/main.cpp
+
+      - name: Stamp build version
+        run: echo "const String kAppVersion = 'v1.0.${{ github.run_number }}';" > lib/build_info.dart
+
+      - run: flutter pub get
+
+      - name: Build Windows
+        run: flutter build windows --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
+
+      # Flat zip: local_chat.exe at the top level, as the in-app updater expects.
+      - name: Zip
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path artifact | Out-Null
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath artifact\local-chat-Windows-v1.0.${{ github.run_number }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-chat-windows-v1.0.${{ github.run_number }}
+          path: artifact/local-chat-Windows-v1.0.${{ github.run_number }}.zip
+          if-no-files-found: error
+          retention-days: 1
