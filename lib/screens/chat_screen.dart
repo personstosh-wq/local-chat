@@ -14,20 +14,13 @@ String shortModel(String name) => name.replaceFirst(':latest', '');
 
 const _unload = '\tunload';   // a menu value no model can have
 
-String _size(Object? bytes) {
-  final b = (bytes as num?)?.toDouble() ?? 0;
-  if (b <= 0) return '';
-  final gb = b / 1e9;
-  return ' (${gb.toStringAsFixed(gb < 10 ? 1 : 0)} GB)';
-}
-
 /// One line on what the laptop holds in memory, for the top of the model menu.
 String memoryLine(Chats c) {
   if (c.loading.isNotEmpty) return 'Loading ${shortModel(c.loading)}...';
   if (c.unloading) return 'Unloading...';
   if (c.switchError.isNotEmpty) return c.switchError;
   if (c.loaded.isEmpty) return 'No model in memory';
-  return 'In memory: ${[for (final m in c.loaded) '${shortModel('${m['name']}')}${_size(m['size'])}'].join(', ')}';
+  return 'In memory: ${[for (final m in c.loaded) shortModel('${m['name']}')].join(', ')}';
 }
 
 class ChatScreen extends StatefulWidget {
@@ -186,6 +179,7 @@ class _ChatScreenState extends State<ChatScreen> {
             title: PopupMenuButton<String>(
               tooltip: 'Choose a model',
               enabled: c.models.isNotEmpty && !c.running,
+              onOpened: c.seeMemory,   // the menu's first line and marks follow what comes back
               onSelected: (m) async {
                 final wrong = m == _unload ? await c.switchTo('') : await c.choose(model: m);
                 if (context.mounted) say(context, wrong);
@@ -195,7 +189,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   PopupMenuItem(
                     enabled: false,
                     height: 36,
-                    child: Text(memoryLine(c), style: t.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                    child: ListenableBuilder(
+                      listenable: c,
+                      builder: (_, __) => Text(memoryLine(c), style: t.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                    ),
                   ),
                 for (final m in c.models)
                   CheckedPopupMenuItem(
@@ -203,8 +200,12 @@ class _ChatScreenState extends State<ChatScreen> {
                     checked: m['name'] == c.model,
                     child: Row(children: [
                       Flexible(child: Text('${shortModel('${m['name']}')}${m['sees'] == true ? '' : ' (text only)'}')),
-                      if (c.isLoaded('${m['name']}'))
-                        const Padding(padding: EdgeInsets.only(left: 8), child: Icon(Icons.memory, size: 18)),
+                      ListenableBuilder(
+                        listenable: c,
+                        builder: (_, __) => c.isLoaded('${m['name']}')
+                            ? const Padding(padding: EdgeInsets.only(left: 8), child: Icon(Icons.memory, size: 18))
+                            : const SizedBox.shrink(),
+                      ),
                     ]),
                   ),
                 if (c.canSwitch) const PopupMenuDivider(),
@@ -275,7 +276,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         ? Center(
                             child: Padding(
                               padding: const EdgeInsets.all(24),
-                              child: Text('Ask the laptop anything.',
+                              child: Text('Ask anything.',
                                   textAlign: TextAlign.center, style: t.textTheme.titleMedium?.copyWith(color: cs.onSurfaceVariant)),
                             ),
                           )

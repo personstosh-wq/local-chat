@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../look.dart';
+
 import '../services/chats.dart';
 import 'message.dart';
 
@@ -111,11 +113,15 @@ class ChatList extends StatelessWidget {
                   ),
           ),
           const Divider(height: 1),
+          // The computer itself: green when it answers, red when it does not. A tap opens Settings.
           ListTile(
             dense: true,
-            leading: Icon(c.online == true ? Icons.laptop : Icons.cloud_off_outlined),
-            title: const Text('Settings'),
-            subtitle: Text(c.online == null ? 'Connecting...' : c.online! ? 'Connected to the laptop' : 'Not connected'),
+            leading: Icon(c.online == false ? Icons.cloud_off_outlined : Icons.laptop, color: _mark(c.online)),
+            title: Text(
+              c.online == null ? 'Connecting...' : c.online! ? 'Connected' : 'Disconnected',
+              style: TextStyle(color: _mark(c.online), fontWeight: FontWeight.w600),
+            ),
+            trailing: const Icon(Icons.settings_outlined, size: 20),
             onTap: () {
               close();
               onSettings();
@@ -126,3 +132,7 @@ class ChatList extends StatelessWidget {
     );
   }
 }
+
+/// Green for a computer that answers, red for one that does not. No color on E-ink or before the first try.
+Color? _mark(bool? online) =>
+    Look.eink || online == null ? null : online ? const Color(0xFF2EAD4B) : const Color(0xFFE5484D);

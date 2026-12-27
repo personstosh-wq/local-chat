@@ -54,6 +54,19 @@ class Chats extends ChangeNotifier {
     loading = '${s['loading'] ?? ''}';
     unloading = s['unloading'] == true;
     switchError = '${s['switch_error'] ?? ''}';
+    // "Loading" is only said while a model is really being read in, never for one that is already there.
+    if (isLoaded(loading)) loading = '';
+  }
+
+  /// Asks the laptop afresh what it holds: a model leaves its memory by itself after sitting idle.
+  Future<void> seeMemory() async {
+    if (testing || !canSwitch) return;
+    try {
+      _memory(await Api.call('GET', '/status'));
+      notifyListeners();
+    } on ApiError catch (e) {
+      _down(e);
+    }
   }
 
   /// Makes [name] the one model in the laptop's memory; with '' empties the memory. The laptop answers at once and
@@ -63,6 +76,7 @@ class Chats extends ChangeNotifier {
     return _do(() async {
       final r = await Api.call('POST', '/model', json: {'model': name, 'ctx': ctx});
       loading = '${r['loading'] ?? ''}';
+      if (isLoaded(loading)) loading = '';
       unloading = r['unloading'] == true;
       switchError = '';
       unawaited(_watchSwitch());
@@ -135,7 +149,9 @@ class Chats extends ChangeNotifier {
     if (ctx != null) chat?['ctx'] = ctx;
     await AppStore.save({if (model != null) 'model': model, if (ctx != null) 'ctx': '$ctx'});
     notifyListeners();
-    if (model == null || online != true || running || isLoaded(model) || loading == model) return '';
+    if (model == null || online != true || running || testing || !canSwitch) return '';
+    await seeMemory();   // what this app last saw may be old
+    if (online != true || loading == model || (isLoaded(model) && loaded.length == 1)) return '';
     return switchTo(model);
   }
 

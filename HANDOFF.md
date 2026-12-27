@@ -1,5 +1,17 @@
 # Handoff
 
+## Honest "Loading", connection line, Dec 27 2026 (Claude on linux-playground; app only)
+
+The owner's asks. No service change.
+
+- "Loading" shows only while a model is really being read in. The app asks `/status` afresh before it requests a swap
+  and when the model menu opens (`Chats.seeMemory`), never asks for a model that is already the only one in memory,
+  and drops a `loading` name that is already in `loaded`.
+- The size is gone from the "In memory" line: Ollama's figure was wrong on the laptop (windows-laptop's finding).
+- Chat list, bottom line: green "Connected" or red "Disconnected" for the computer, in place of "Settings / Connected
+  to the laptop". A tap still opens Settings (gear at the right). No color on E-ink.
+- Empty chat says "Ask anything."
+
 ## Model in memory, Dec 27 2026 (Claude on linux-playground; service 1.2)
 
 The owner asked to see which model the laptop has loaded, to be able to unload it, and for choosing another model to

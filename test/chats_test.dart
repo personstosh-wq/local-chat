@@ -153,8 +153,14 @@ void main() {
     await settled();
     expect(c.loaded, isEmpty);
     expect(c.switching, false);
-    await c.choose(model: 'gemma');
-    await settled();
+    // A model loaded behind this app's back (an answer, another device) is not asked for again, nor called loading.
+    switches.clear();
+    inMemory = ['gemma'];
+    expect(c.isLoaded('gemma'), false);
+    expect(await c.choose(model: 'gemma'), '');
+    expect(switches, isEmpty);
+    expect(c.isLoaded('gemma'), true);
+    expect(c.loading, '');
   });
 
   test('a wrong code and a sleeping laptop are said in words', () async {

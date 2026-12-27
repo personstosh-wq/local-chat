@@ -81,7 +81,7 @@ void main() {
       await tester.tap(find.byTooltip('Choose a model'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.textContaining('In memory: gemma4:26b-a4b-it-qat (17 GB)'), findsOneWidget);
+      expect(find.text('In memory: gemma4:26b-a4b-it-qat'), findsOneWidget);
       expect(find.text('Unload from memory'), findsOneWidget);
       await picture('models');
       await tester.tapAt(const Offset(4, 4));
@@ -95,7 +95,9 @@ void main() {
         expect(find.text('Generator maintenance'), findsOneWidget);
         await picture('list');
       }
-      await tester.tap(find.text('Settings').last);
+      // The computer's line: Connected, not the word Settings. A tap on it still opens Settings.
+      expect(find.text('Connected'), findsOneWidget);
+      await tester.tap(find.text('Connected'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('Access code'), findsWidgets);
