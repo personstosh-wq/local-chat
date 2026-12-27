@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -26,7 +25,7 @@ class Pending {
 class Box {
   Machine m;
   Box(this.m);
-  Api get api => Api(m);
+  Api get api => Api(m, said);
 
   /// The name it gave for itself, once it has answered.
   String said = '';

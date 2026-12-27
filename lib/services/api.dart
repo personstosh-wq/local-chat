@@ -18,7 +18,10 @@ class ApiError implements Exception {
 /// The wire to the service on one computer.
 class Api {
   final Machine m;
-  const Api(this.m);
+
+  /// The name the computer gave for itself, when it has; messages then use it.
+  final String said;
+  const Api(this.m, [this.said = '']);
   static final HttpClient _http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 20);
@@ -30,8 +33,8 @@ class Api {
 
   Map<String, String> get headers => {'Authorization': 'Bearer ${m.code}'};
 
-  /// The name to say in a message before the computer has told us its own.
-  String get _who => m.name.isNotEmpty ? m.name : m.host;
+  /// The name to say in a message: the one typed in Settings, else its own, else the one in its address.
+  String get _who => m.name.isNotEmpty ? m.name : said.isNotEmpty ? said : m.host;
 
   ApiError _unreachable() => ApiError(
       m.local
