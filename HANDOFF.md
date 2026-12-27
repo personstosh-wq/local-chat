@@ -1,6 +1,6 @@
 # Handoff
 
-## Hidden models, speed, thinking (app 1.0.11, service 1.4; Dec 27 2026)
+## Hidden models, speed, thinking (app 1.0.12, service 1.4; Dec 27 2026)
 
 - **Hide a model:** Settings, each computer's card, "Models in the menu": a box per model. Saved on the device only (`hidden` in `local_chat.json`, entries "computer id, tab, model"). `Box.offered(keep)` is what the menu lists; the model a chat already uses always stays, a hidden model is never where a new chat starts, and with all hidden all are offered.
 - **Speed:** service 1.4 writes `data/speeds.json` after each answer that did not fail and wrote 20 tokens or more (Ollama's `eval_count / eval_duration`, thinking tokens included), and `/v1/status` adds `speed` to that model. The app shows it as "42 tok/s" on the model's line in the menu and in Settings. An older service sends none, so nothing shows.
