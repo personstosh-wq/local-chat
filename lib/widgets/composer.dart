@@ -142,7 +142,7 @@ class _ComposerState extends State<Composer> {
     final text = _box.text.trim();
     if (c.running || c.sending || _hearing || _reading || (text.isEmpty && c.pending.isEmpty)) return;
     if (!await _cardIsOurs()) return;
-    final wrong = await c.send(text, web: AppStore.web && c.webReady);
+    final wrong = await c.send(text, web: AppStore.web && c.webReady, think: AppStore.think && c.thinks);
     if (!mounted) return;
     if (wrong.isEmpty) {
       if (_box.text.trim() == text) _box.clear();
@@ -226,6 +226,7 @@ class _ComposerState extends State<Composer> {
       builder: (context, _) {
         final c = Chats.I;
         final web = AppStore.web && c.webReady;
+        final think = AppStore.think && c.thinks;
         return Container(
           margin: const EdgeInsets.fromLTRB(10, 4, 10, 10),
           padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
@@ -305,6 +306,14 @@ class _ComposerState extends State<Composer> {
                 tooltip: c.webReady ? 'Let the model search the web' : 'Web search is not set up on the laptop',
                 selected: web,
                 onSelected: c.webReady ? (v) => AppStore.save({'web': v ? 'yes' : 'no'}) : null,
+              ),
+              const SizedBox(width: 6),
+              FilterChip(
+                label: const Text('Think'),
+                avatar: think ? null : const Icon(Icons.psychology_outlined, size: 17),
+                tooltip: c.thinks ? 'Let the model reason before it answers. Slower.' : 'This model cannot think first',
+                selected: think,
+                onSelected: c.thinks ? (v) => AppStore.save({'think': v ? 'yes' : 'no'}) : null,
               ),
               const Spacer(),
               if (_reading)

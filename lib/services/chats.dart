@@ -47,6 +47,12 @@ class Chats extends ChangeNotifier {
   // the answer being written
   String runChat = '';
   String reply = '';
+
+  /// The model's reasoning as it arrives, when Think is on.
+  String thought = '';
+
+  /// Whether the chosen model can reason before it answers.
+  bool get thinks => models.any((m) => m['name'] == model && m['thinks'] == true);
   String info = '';
   List<String> notes = [];
   bool sending = false;
@@ -180,7 +186,7 @@ class Chats extends ChangeNotifier {
   String _key = '', _keyText = '';
 
   /// Sends a message. Returns '' or what went wrong; then the text stays in the box.
-  Future<String> send(String text, {bool web = false, bool retry = false}) async {
+  Future<String> send(String text, {bool web = false, bool think = false, bool retry = false}) async {
     if (sending) return '';
     if (pending.any((f) => f.state == 'sending')) return 'A file is still being sent to the laptop.';
     if (pending.any((f) => f.state == 'working')) return 'A recording is still being transcribed.';
@@ -203,7 +209,7 @@ class Chats extends ChangeNotifier {
       }
       final cid = id;
       final c = await Api.call('POST', '/chats/$cid/send', json: {
-        'text': text, 'model': m, 'ctx': size, 'web': web, 'key': _key, 'retry': retry,
+        'text': text, 'model': m, 'ctx': size, 'web': web, 'think': think, 'key': _key, 'retry': retry,
         'files': [for (final f in pending) f.id],
       });
       pending.clear();
@@ -226,6 +232,7 @@ class Chats extends ChangeNotifier {
     if (runChat == cid) return;
     runChat = cid;
     reply = '';
+    thought = '';
     info = 'Waiting for the model...';
     notes = [];
     notifyListeners();
@@ -243,6 +250,8 @@ class Chats extends ChangeNotifier {
               info = '';
             case 'clear':
               reply = '';
+            case 'thought':
+              thought += '${e['s']}';
             case 'info':
               info = '${e['s']}';
             case 'note':
@@ -264,6 +273,7 @@ class Chats extends ChangeNotifier {
     if (id == cid) await open(cid, quiet: true);
     runChat = '';
     reply = '';
+    thought = '';
     info = '';
     notes = [];
     notifyListeners();

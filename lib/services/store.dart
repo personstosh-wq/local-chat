@@ -83,6 +83,7 @@ class AppStore {
   static String get model => get('model');
   static int get ctx => int.tryParse(get('ctx')) ?? 16384;
   static bool get web => get('web') == 'yes';
+  static bool get think => get('think') == 'yes';
 
   static Future<void> save(Map<String, String> changes) async {
     _m.addAll(changes);

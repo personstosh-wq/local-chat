@@ -38,7 +38,7 @@ from pathlib import Path
 
 import tools
 
-VERSION = "1.0"
+VERSION = "1.1"
 HERE = Path(__file__).resolve().parent
 PREFERRED = "gemma4:26b-a4b-it-qat"
 CONTEXTS = [8192, 16384, 32768]
@@ -331,9 +331,11 @@ RUN: "Run | None" = None
 class Run:
     """One answer being written. The words are kept here, so an app can join late or come back."""
 
-    def __init__(self, chat: dict, model: str, web: bool, ctx: int, compact: bool = False):
+    def __init__(self, chat: dict, model: str, web: bool, ctx: int, compact: bool = False, think: bool = False):
         self.cid, self.rid = chat["id"], new_id()
         self.model, self.web, self.ctx, self.compact = model, web, ctx, compact
+        self.think = think and not compact   # reason first, in a field of its own; slower
+        self.thought = ""
         self.events: list[dict] = []
         self.cond = threading.Condition()
         self.stop = threading.Event()
@@ -401,6 +403,8 @@ class Run:
                 c["used"] = last.get("prompt_eval_count", 0) + last.get("eval_count", 0) or c["used"]
             item = {"role": "assistant", "text": text, "notes": self.notes, "time": time.time(), "model": self.model,
                     "seconds": round(took, 1)}
+            if self.thought.strip():   # shown folded away; never sent back to the model
+                item["thinking"] = self.thought.strip()[:60000]
             if stopped:
                 item["stopped"] = True
             if error:
@@ -409,7 +413,7 @@ class Run:
                 item["error"] = "The model gave an empty answer. Try again."
             c["shown"].append(item)
         save_chat(c)
-        log(f"answer: {self.model} {took:.0f}s web={self.web} {'stopped' if stopped else 'error' if error else 'ok'}")
+        log(f"answer: {self.model} {took:.0f}s web={self.web} think={self.think} {'stopped' if stopped else 'error' if error else 'ok'}")
         if error:
             self.say("error", s=error)
         else:
@@ -439,7 +443,7 @@ class Run:
             messages.insert(0, {"role": "system", "content": rules})
         # Qwen told not to think writes its reasoning into the answer; told to think, it keeps it in its own field.
         # gpt-oss always reasons in its own field, and is fine either way.
-        p = {"model": self.model, "stream": True, "think": self.model.lower().startswith("qwen"),
+        p = {"model": self.model, "stream": True, "think": self.think or self.model.lower().startswith("qwen"),
              "messages": messages, "options": {"num_ctx": self.ctx}}
         if self.web:
             p["tools"] = tools.WEB_TOOLS
@@ -471,9 +475,13 @@ class Run:
                             if d.get("error"):
                                 return None, str(d["error"])
                             msg = d.get("message", {})
-                            if msg.get("thinking") and not thinking and not content:
-                                thinking = True
-                                self.say("info", s="Thinking...")
+                            if msg.get("thinking"):
+                                if not thinking and not content:
+                                    thinking = True
+                                    self.say("info", s="Thinking...")
+                                if self.think:
+                                    self.thought += msg["thinking"]
+                                    self.say("thought", s=msg["thinking"])
                             if msg.get("content"):
                                 content += msg["content"]
                                 self.reply += msg["content"]
@@ -492,6 +500,10 @@ class Run:
                         p.pop("tools")
                         self.note("This model cannot use web search; answering without it.")
                         continue
+                    if p.get("think") and "does not support thinking" in str(body):
+                        p["think"] = False
+                        self.note("This model cannot think first; answering without it.")
+                        continue
                     return None, f"Ollama reported a problem: {str(body)[:400]}"
                 if last is None:
                     return None, "The model stopped without finishing."
@@ -501,6 +513,8 @@ class Run:
                 if content.strip():   # words written before a search are not the answer
                     self.reply = ""
                     self.say("clear")
+                if self.thought and not self.thought.endswith("\n\n"):
+                    self.thought += "\n\n"
                 for w in wants:
                     if self.stop.is_set():
                         return None, ""
@@ -513,6 +527,9 @@ class Run:
                 p["messages"] = base + self.extra
                 if calls >= tools.MAX_WEB_CALLS:
                     p.pop("tools")
+                    # Without this a model that wanted one more search can come back with nothing at all.
+                    p["messages"] = p["messages"] + [{"role": "user", "content":
+                        "(No more searches or pages are available for this message. Answer now from the results above.)"}]
             return None, ""
         except urllib.error.URLError:
             return None, "Ollama is not running on the laptop. Start Ollama, then try again."
@@ -560,15 +577,15 @@ def models() -> list[dict]:
     except (OSError, ValueError, KeyError):
         return []
     names.sort(key=lambda n: (n != PREFERRED, n))
-    return [{"name": n, "sees": tools.can_see(n)} for n in names]
+    return [{"name": n, "sees": tools.can_see(n), "thinks": tools.can_think(n)} for n in names]
 
 
-def begin(c: dict, model: str, web: bool, ctx: int, compact: bool = False) -> Run:
+def begin(c: dict, model: str, web: bool, ctx: int, compact: bool = False, think: bool = False) -> Run:
     """Caller holds LOCK."""
     global RUN
     if RUN and not RUN.over:
         raise Problem("The laptop is still writing another answer. Wait for it, or stop it first.", 409)
-    RUN = Run(c, model, web, ctx, compact)
+    RUN = Run(c, model, web, ctx, compact, think)
     threading.Thread(target=RUN.go, daemon=True).start()
     return RUN
 
@@ -651,7 +668,7 @@ def send(cid: str, d: dict) -> dict:
                 FILES.pop(f["id"], None)
         c.update(model=model, web=web, ctx=ctx)
         save_chat(c)
-        begin(c, model, web, ctx)
+        begin(c, model, web, ctx, think=bool(d.get("think")))
         return public(c)
 
 

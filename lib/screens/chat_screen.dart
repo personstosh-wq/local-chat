@@ -72,7 +72,7 @@ class _ChatScreenState extends State<ChatScreen> {
           key: ValueKey('${c.id}-$i'),
           onRetry: i == items.length - 1 && items[i]['role'] == 'assistant' && !c.running
               ? () async {
-                  final wrong = await c.send('', retry: true, web: AppStore.web && c.webReady);
+                  final wrong = await c.send('', retry: true, web: AppStore.web && c.webReady, think: AppStore.think && c.thinks);
                   if (context.mounted) say(context, wrong);
                 }
               : null,
@@ -86,6 +86,14 @@ class _ChatScreenState extends State<ChatScreen> {
       padding: const EdgeInsets.only(top: 6, bottom: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         for (final n in c.notes) Padding(padding: const EdgeInsets.only(bottom: 4), child: Written(n, small: true)),
+        if (c.thought.isNotEmpty && c.reply.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              c.thought.length > 700 ? '...${c.thought.substring(c.thought.length - 700)}' : c.thought,
+              style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant, fontStyle: FontStyle.italic),
+            ),
+          ),
         if (c.reply.isNotEmpty) Written(c.reply),
         if (c.info.isNotEmpty)
           Padding(

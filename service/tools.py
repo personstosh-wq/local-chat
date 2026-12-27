@@ -195,20 +195,31 @@ def loaded_models() -> list[str]:
         return []
 
 
-_SEES: dict[str, bool] = {}
+_CAPS: dict[str, list] = {}
 
 
-def can_see(model: str) -> bool:
-    """Whether this model reads pictures, as Ollama reports it. If Ollama cannot be asked, assume yes."""
-    if model not in _SEES:
+def capabilities(model: str) -> list | None:
+    """What Ollama says this model can do ("vision", "tools", "thinking"...). None if Ollama cannot be asked."""
+    if model not in _CAPS:
         try:
             req = urllib.request.Request(HOST + "/api/show", data=json.dumps({"model": model}).encode("utf-8"),
                                          headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=15) as r:
-                _SEES[model] = "vision" in json.load(r).get("capabilities", [])
+                _CAPS[model] = list(json.load(r).get("capabilities", []))
         except (OSError, ValueError):
-            return True
-    return _SEES[model]
+            return None
+    return _CAPS[model]
+
+
+def can_see(model: str) -> bool:
+    """Whether this model reads pictures. If Ollama cannot be asked, assume yes."""
+    caps = capabilities(model)
+    return True if caps is None else "vision" in caps
+
+
+def can_think(model: str) -> bool:
+    """Whether this model can reason in a field of its own before it answers."""
+    return "thinking" in (capabilities(model) or [])
 
 
 def unload_others(keep: str) -> list[str]:

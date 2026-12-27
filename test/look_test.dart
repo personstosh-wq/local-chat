@@ -40,9 +40,9 @@ void main() {
       tester.view.physicalSize = size * 2;
       tester.view.devicePixelRatio = 2;
       addTearDown(tester.view.reset);
-      AppStore.forTest(Directory.systemTemp, {'theme': theme, 'code': 'ABCD', 'web': 'yes'});
+      AppStore.forTest(Directory.systemTemp, {'theme': theme, 'code': 'ABCD', 'web': 'yes', 'think': 'yes'});
       final c = Chats.I..testing = true;
-      c.models = [{'name': 'gemma4:26b-a4b-it-qat', 'sees': true}, {'name': 'gpt-oss:20b', 'sees': false}];
+      c.models = [{'name': 'gemma4:26b-a4b-it-qat', 'sees': true, 'thinks': true}, {'name': 'gpt-oss:20b', 'sees': false}];
       c.webReady = true;
       c.online = true;
       c.list = [
@@ -53,7 +53,7 @@ void main() {
         'id': 'aaaaaaaa1', 'title': 'Lighthouse', 'model': 'gemma4:26b-a4b-it-qat', 'ctx': 16384, 'used': 11000,
         'shown': [
           {'role': 'user', 'text': 'How should I shoot the lighthouse?', 'files': [{'name': 'notes from the scouting trip.pdf', 'kind': 'PDF, 3 pages', 'note': ''}], 'notes': <String>[]},
-          {'role': 'assistant', 'text': _answer, 'model': 'gemma4:26b-a4b-it-qat', 'seconds': 14.2, 'notes': ['Searched the web for "tides": [example.com](https://example.com)']},
+          {'role': 'assistant', 'text': _answer, 'model': 'gemma4:26b-a4b-it-qat', 'seconds': 14.2, 'thinking': 'The user wants two approaches. Compare lenses first.', 'notes': ['Searched the web for "tides": [example.com](https://example.com)']},
         ],
       };
       final key = GlobalKey();
@@ -72,6 +72,8 @@ void main() {
 
       await picture('chat');
       expect(find.textContaining('long lens', findRichText: true), findsWidgets);
+      expect(find.text('Think'), findsOneWidget);
+      expect(find.text('Thinking'), findsOneWidget);
       if (name != 'window') {
         await tester.tap(find.byTooltip('Chats'));
         await tester.pump();

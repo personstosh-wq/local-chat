@@ -163,6 +163,7 @@ class MessageView extends StatelessWidget {
     final cs = t.colorScheme;
     final text = '${item['text'] ?? ''}';
     final error = '${item['error'] ?? ''}';
+    final thinking = '${item['thinking'] ?? ''}';
     final seconds = (item['seconds'] as num?)?.round();
     final under = [
       '${item['model'] ?? ''}',
@@ -173,6 +174,19 @@ class MessageView extends StatelessWidget {
       padding: const EdgeInsets.only(top: 6, bottom: 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         for (final n in _notes) Padding(padding: const EdgeInsets.only(bottom: 4), child: Written(n, small: true)),
+        if (thinking.isNotEmpty)
+          Theme(
+            data: t.copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              dense: true,
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              leading: const Icon(Icons.psychology_outlined, size: 20),
+              title: Text('Thinking', style: t.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+              children: [Written(thinking, small: true)],
+            ),
+          ),
         if (text.isNotEmpty) Written(text),
         if (error.isNotEmpty) Text(error, style: t.textTheme.bodyMedium?.copyWith(color: cs.error)),
         Row(children: [

@@ -1,5 +1,19 @@
 # Handoff
 
+## Think switch, Dec 27 2026 (Claude on windows-laptop; service 1.1)
+
+The owner asked for a way to turn the model's thinking on, beside Web, knowing it is slower.
+
+- **Service** (`service/`, run on the laptop against real models): `send` takes `think`; the reasoning arrives as
+  `thought` events and is saved on the answer as `thinking` (never sent back to the model). `/status` models carry
+  `thinks`. Compacting never thinks. After the search limit the model is told to answer from what it has: Inkling 2
+  Mini with thinking on came back empty without that.
+- **App** (`lib/`, NOT compiled or run: this laptop has no Flutter): a Think chip beside Web in `widgets/composer.dart`
+  (setting `think`, greyed for a model that cannot), the reasoning shown in small italics while it arrives
+  (`screens/chat_screen.dart`) and folded under "Thinking" on a saved answer (`widgets/message.dart`).
+  `test/look_test.dart` now expects both. Needs a build, fixes if the analyzer objects, and staging.
+- An older app with the newer service is fine: it ignores what it does not know.
+
 ## 1.0.3, Dec 27 2026: first build (Claude on linux-playground)
 
 Taken over from windows-laptop. Version is 1.0.<run number>; runs 1 and 2 failed or were cancelled, 3 is the first good one.
