@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../build_info.dart';
 import '../color_themes.dart';
 import '../look.dart';
-import 'chat_screen.dart' show memoryLine, speedOf;
+import 'chat_screen.dart' show memoryLine, shortModel, speedOf;
 import '../services/api.dart';
 import '../services/chats.dart';
 import '../services/store.dart';
