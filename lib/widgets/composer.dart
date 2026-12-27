@@ -227,6 +227,9 @@ class _ComposerState extends State<Composer> {
         final c = Chats.I;
         final web = AppStore.web && c.webReady;
         final think = AppStore.think && c.thinks;
+        // A narrow screen (the Mudita) has no room for two chips with their marks: there a chip is its word, filled when on.
+        final tight = MediaQuery.sizeOf(context).width < 360;
+        const tightPad = EdgeInsets.symmetric(horizontal: 4);
         return Container(
           margin: const EdgeInsets.fromLTRB(10, 4, 10, 10),
           padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
@@ -302,15 +305,19 @@ class _ComposerState extends State<Composer> {
               ),
               FilterChip(
                 label: const Text('Web'),
-                avatar: web ? null : const Icon(Icons.public, size: 17),
+                avatar: web || tight ? null : const Icon(Icons.public, size: 17),
+                showCheckmark: !tight,
+                labelPadding: tight ? tightPad : null,
                 tooltip: c.webReady ? 'Let the model search the web' : 'Web search is not set up on the laptop',
                 selected: web,
                 onSelected: c.webReady ? (v) => AppStore.save({'web': v ? 'yes' : 'no'}) : null,
               ),
-              const SizedBox(width: 6),
+              SizedBox(width: tight ? 4 : 6),
               FilterChip(
                 label: const Text('Think'),
-                avatar: think ? null : const Icon(Icons.psychology_outlined, size: 17),
+                avatar: think || tight ? null : const Icon(Icons.psychology_outlined, size: 17),
+                showCheckmark: !tight,
+                labelPadding: tight ? tightPad : null,
                 tooltip: c.thinks ? 'Let the model reason before it answers. Slower.' : 'This model cannot think first',
                 selected: think,
                 onSelected: c.thinks ? (v) => AppStore.save({'think': v ? 'yes' : 'no'}) : null,

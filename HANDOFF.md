@@ -12,6 +12,8 @@ The owner asked for a way to turn the model's thinking on, beside Web, knowing i
   (setting `think`, greyed for a model that cannot), the reasoning shown in small italics while it arrives
   (`screens/chat_screen.dart`) and folded under "Thinking" on a saved answer (`widgets/message.dart`).
   `test/look_test.dart` now expects both. Needs a build, fixes if the analyzer objects, and staging.
+- **Built as 1.0.5 by linux-playground.** One change to fit the Mudita's width: on a screen under 360 wide the Web and
+  Think chips drop their icon and check mark and show on or off by fill alone. Wider screens are as written.
 - An older app with the newer service is fine: it ignores what it does not know.
 
 ## 1.0.3, Dec 27 2026: first build (Claude on linux-playground)
