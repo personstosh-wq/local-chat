@@ -43,7 +43,10 @@ void main() {
       addTearDown(tester.view.reset);
       AppStore.forTest(Directory.systemTemp, {'theme': theme, 'code': 'ABCD', 'web': 'yes', 'think': 'yes'});
       final c = Chats.I..testing = true;
-      c.models = [{'name': 'gemma4:26b-a4b-it-qat', 'sees': true, 'thinks': true}, {'name': 'gpt-oss:20b', 'sees': false}];
+      c.models = [
+        {'name': 'gemma4:26b-a4b-it-qat', 'sees': true, 'thinks': true, 'speed': 41.6},
+        {'name': 'gpt-oss:20b', 'sees': false},
+      ];
       c.webReady = true;
       c.canSwitch = true;
       c.loaded = [{'name': 'gemma4:26b-a4b-it-qat', 'size': 17400000000, 'gpu': 9000000000}];
@@ -84,6 +87,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('In memory: gemma4:26b-a4b-it-qat'), findsOneWidget);
       expect(find.text('Unload from memory'), findsOneWidget);
+      expect(find.text('42 tok/s'), findsOneWidget);   // the speed of its last answer, on the model's own line
       await picture('models');
       await tester.tapAt(const Offset(4, 4));
       await tester.pump();
@@ -103,6 +107,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('Access code'), findsWidgets);
       await picture('settings');
+      // Each computer lists its models: a box to keep one in the menu, its speed, and whether it can think.
+      await tester.ensureVisible(find.text('Models in the menu'));
+      await tester.pump();
+      await tester.tap(find.text('Models in the menu'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.ensureVisible(find.text('gpt-oss:20b'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('42 tok/s \u00b7 Can think'), findsOneWidget);
+      expect(find.text('No speed yet \u00b7 No thinking \u00b7 Text only'), findsOneWidget);
+      expect(find.text('2 of 2 shown'), findsOneWidget);
+      await picture('settings-models');
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
     });

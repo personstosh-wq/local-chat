@@ -13,6 +13,14 @@ import '../widgets/message.dart';
 String shortModel(String name) => name.replaceFirst(':latest', '');
 
 
+
+/// How fast a model wrote its last answer on its computer, as "42 tok/s"; empty until it has answered once.
+String speedOf(Map<String, dynamic> m) {
+  final v = m['speed'];
+  if (v is! num || v <= 0) return '';
+  return '${v >= 10 ? v.round() : v.toStringAsFixed(1)} tok/s';
+}
+
 /// One line on what a computer holds in memory, for the model menu.
 String memoryLine(Box b) {
   if (b.online == false) return 'Disconnected';
@@ -200,12 +208,17 @@ class _ChatScreenState extends State<ChatScreen> {
                             style: t.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
                       ),
                     ),
-                  for (final m in b.models)
+                  for (final m in b.offered(b == c.cur ? c.model : ''))
                     CheckedPopupMenuItem(
                       value: '${b.m.id}\t${m['name']}',
                       checked: b == c.cur && m['name'] == c.model,
                       child: Row(children: [
                         Flexible(child: Text('${shortModel('${m['name']}')}${m['sees'] == true ? '' : ' (text only)'}')),
+                        if (speedOf(m).isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Text(speedOf(m), style: t.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                          ),
                         ListenableBuilder(
                           listenable: c,
                           builder: (_, __) => b.isLoaded('${m['name']}')

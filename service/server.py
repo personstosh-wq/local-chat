@@ -39,7 +39,7 @@ from pathlib import Path
 
 import tools
 
-VERSION = "1.3"
+VERSION = "1.4"
 HERE = Path(__file__).resolve().parent
 PREFERRED = "gemma4:26b-a4b-it-qat"
 CONTEXTS = [8192, 16384, 32768]
@@ -376,6 +376,8 @@ class Run:
 
     def finish(self, last: dict | None, error: str, took: float) -> None:
         stopped = self.stop.is_set()
+        if not error:
+            note_speed(self.model, last)
         try:
             c = load_chat(self.cid)
         except Problem:
@@ -571,6 +573,25 @@ def awake(on: bool) -> None:
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
 
 
+def speeds() -> dict:
+    d = read_json(DATA / "speeds.json", {})
+    return d if isinstance(d, dict) else {}
+
+
+def note_speed(model: str, last: dict | None) -> None:
+    """Remembers how fast a model wrote its last answer, in tokens a second, as Ollama measured it.
+    Very short answers are left out: their figure says little."""
+    try:
+        count, nanos = int((last or {}).get("eval_count") or 0), int((last or {}).get("eval_duration") or 0)
+        if count < 20 or nanos <= 0:
+            return
+        d = speeds()
+        d[model] = {"tps": round(count / (nanos / 1e9), 1), "time": int(time.time())}
+        write_json(DATA / "speeds.json", d)
+    except (TypeError, ValueError, OSError):
+        pass
+
+
 def models() -> list[dict]:
     try:
         with urllib.request.urlopen(tools.HOST + "/api/tags", timeout=10) as r:
@@ -578,7 +599,15 @@ def models() -> list[dict]:
     except (OSError, ValueError, KeyError):
         return []
     names.sort(key=lambda n: (n != PREFERRED, n))
-    return [{"name": n, "sees": tools.can_see(n), "thinks": tools.can_think(n)} for n in names]
+    fast = speeds()
+    out = []
+    for n in names:
+        m = {"name": n, "sees": tools.can_see(n), "thinks": tools.can_think(n)}
+        s = fast.get(n)
+        if isinstance(s, dict) and s.get("tps"):
+            m["speed"] = s["tps"]   # tokens a second in its last answer here
+        out.append(m)
+    return out
 
 
 # A model being put into or taken out of memory because an app asked, outside an answer.

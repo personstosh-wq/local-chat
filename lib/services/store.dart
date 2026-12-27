@@ -124,6 +124,23 @@ class AppStore {
       save({'machines': jsonEncode([for (final m in all) if (!m.local) m.toJson()])});
 
   static bool get configured => machines.isNotEmpty;
+
+  /// Models left out of the model menu on this device, as "computer id, tab, model name".
+  static Set<String> get hidden {
+    try {
+      return {for (final x in jsonDecode(get('hidden', '[]')) as List) '$x'};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static bool isHidden(String machine, String model) => hidden.contains('$machine\t$model');
+
+  static Future<void> setHidden(String machine, String model, bool hide) {
+    final h = hidden;
+    hide ? h.add('$machine\t$model') : h.remove('$machine\t$model');
+    return save({'hidden': jsonEncode(h.toList()..sort())});
+  }
   static String get machine => get('machine');
 
   static String get theme => get('theme', defaultTheme);

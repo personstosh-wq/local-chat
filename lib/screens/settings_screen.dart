@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../build_info.dart';
 import '../color_themes.dart';
 import '../look.dart';
-import 'chat_screen.dart' show memoryLine;
+import 'chat_screen.dart' show memoryLine, speedOf;
 import '../services/api.dart';
 import '../services/chats.dart';
 import '../services/store.dart';
@@ -121,6 +121,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
       );
 
+  /// The models of one computer, each with a box to keep it in the model menu or leave it out, its speed, and
+  /// whether it can think first.
+  List<Widget> _models(Box? b) {
+    if (b == null || b.models.isEmpty) return const [];
+    final t = Theme.of(context);
+    final shown = b.models.where((m) => !AppStore.isHidden(b.m.id, '${m['name']}')).length;
+    return [
+      Theme(
+        data: t.copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text('Models in the menu', style: t.textTheme.bodyMedium),
+          subtitle: Text('$shown of ${b.models.length} shown', style: t.textTheme.bodySmall),
+          children: [
+            for (final m in b.models)
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: !AppStore.isHidden(b.m.id, '${m['name']}'),
+                onChanged: (v) => AppStore.setHidden(b.m.id, '${m['name']}', v != true).then((_) => mounted ? setState(() {}) : null),
+                title: Text(shortModel('${m['name']}'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text([
+                  speedOf(m).isEmpty ? 'No speed yet' : speedOf(m),
+                  m['thinks'] == true ? 'Can think' : 'No thinking',
+                  if (m['sees'] != true) 'Text only',
+                ].join(' \u00b7 ')),
+              ),
+          ],
+        ),
+      ),
+    ];
+  }
+
   Color? _color(Box? b) => Look.eink || b?.online == null
       ? null
       : b!.online! ? const Color(0xFF2EAD4B) : const Color(0xFFE5484D);
@@ -152,6 +188,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const SizedBox(height: 4),
                       SelectableText(AppStore.localCode,
                           style: t.textTheme.titleLarge?.copyWith(fontFamily: 'monospace', letterSpacing: 1.5)),
+                      ..._models(b),
                     ]),
                 for (final e in _entries)
                   _card([
@@ -204,6 +241,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           border: const OutlineInputBorder()),
                       onSubmitted: (_) => _connect(),
                     ),
+                    ..._models(c.boxOf(e.id)),
                   ]),
                 Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   FilledButton(onPressed: _busy ? null : _connect, child: const Text('Connect')),

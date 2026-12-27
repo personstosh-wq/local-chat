@@ -258,6 +258,33 @@ void main() {
     expect(c.list.any((x) => x['id'] == 'zzzz5678'), true);
   });
 
+  test('a hidden model leaves the menu and is not a starting choice, but a chat that uses it keeps it', () async {
+    final c = Chats.I;
+    await c.refresh();
+    c.fresh();
+    final mid = c.cur.m.id;
+    expect([for (final m in c.cur.offered()) m['name']], ['gemma', 'small']);
+    expect(c.model, 'gemma');
+    await AppStore.setHidden(mid, 'gemma', true);
+    expect(AppStore.isHidden(mid, 'gemma'), true);
+    expect([for (final m in c.cur.offered()) m['name']], ['small']);
+    expect(c.model, 'small');
+    // Saved as the usual model before it was hidden: still not where a new chat starts.
+    await AppStore.save({'model': 'gemma'});
+    expect(c.model, 'small');
+    // A chat already on it keeps it, and the menu still shows it for that chat.
+    now = chat([{'role': 'user', 'text': 'hi'}]);
+    await c.open('abcdef1234');
+    expect(c.model, 'gemma');
+    expect([for (final m in c.cur.offered(c.model)) m['name']], ['gemma', 'small']);
+    // Everything hidden would leave nothing to pick: then all are offered.
+    await AppStore.setHidden(mid, 'small', true);
+    c.fresh();
+    expect([for (final m in c.cur.offered()) m['name']], ['gemma', 'small']);
+    await AppStore.setHidden(mid, 'gemma', false);
+    expect([for (final m in c.cur.offered()) m['name']], ['gemma']);
+  });
+
   test('a wrong code and a sleeping laptop are said in words', () async {
     final c = Chats.I;
     await AppStore.save({'code': 'WRONG'});

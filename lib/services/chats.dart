@@ -55,6 +55,13 @@ class Box {
   bool isLoaded(String name) => loaded.any((x) => x['name'] == name);
   bool has(String model) => models.any((x) => x['name'] == model);
 
+  /// The models offered in the menu: all but the ones hidden in Settings. `keep` (the one in use) always stays.
+  List<Map<String, dynamic>> offered([String keep = '']) {
+    final h = AppStore.hidden;
+    final out = [for (final x in models) if (x['name'] == keep || !h.contains('${m.id}\t${x['name']}')) x];
+    return out.isEmpty ? models : out;
+  }
+
   void memory(Map<String, dynamic> s) {
     canSwitch = s['loaded'] is List;
     loaded = [for (final x in s['loaded'] as List? ?? const []) (x as Map).cast<String, dynamic>()];
@@ -166,10 +173,13 @@ class Chats extends ChangeNotifier {
 
   String get model {
     final names = [for (final m in models) '${m['name']}'];
-    for (final m in ['${chat?['model'] ?? ''}', AppStore.get('model@${cur.m.id}'), AppStore.model]) {
+    final own = '${chat?['model'] ?? ''}';
+    for (final m in [own, AppStore.get('model@${cur.m.id}'), AppStore.model]) {
+      if (m != own && AppStore.isHidden(cur.m.id, m)) continue;   // a hidden model is not a starting choice
       if (m.isNotEmpty && (names.isEmpty || names.contains(m))) return m;
     }
-    return names.isEmpty ? '' : names.first;
+    if (names.isEmpty) return '';
+    return '${cur.offered().first['name']}';   // never start on a model that was hidden
   }
 
   int get ctx => (chat != null && (chat!['shown'] as List).isNotEmpty ? (chat!['ctx'] as num?)?.toInt() : null) ?? AppStore.ctx;
