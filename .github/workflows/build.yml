@@ -1,7 +1,10 @@
 name: Build Local Chat
 
+# By hand, or by pushing a tag named build-...
 on:
   workflow_dispatch:
+  push:
+    tags: ['build-*']
 
 jobs:
   # ------------------------------------------------------------ Android APK
