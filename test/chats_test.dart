@@ -53,9 +53,14 @@ void main() {
         final all = ['{"t":"info","s":"Loading"}', '{"t":"piece","s":"Hel"}', '{"t":"piece","s":"lo"}', '{"t":"done"}'];
         if (froms.length == 1) {
           // the signal is lost after two events
-          r.response.write('${all[0]}\n${all[1]}\n');
-          await r.response.flush();
-          (await r.response.detachSocket(writeHeaders: false)).destroy();
+          // Written by hand: a reply that says more is coming, then the line goes dead.
+          final part = '${all[0]}\n${all[1]}\n';
+          final s = await r.response.detachSocket(writeHeaders: false);
+          s.write('HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n');
+          s.write('${utf8.encode(part).length.toRadixString(16)}\r\n$part\r\n');
+          await s.flush();
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          s.destroy();
           return;
         }
         now = chat([{'role': 'user', 'text': 'hi'}, {'role': 'assistant', 'text': 'Hello'}]);

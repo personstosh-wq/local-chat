@@ -1,7 +1,7 @@
 .dart_tool/
 build/
-android/
-windows/
+/android/
+/windows/
 .flutter-plugins*
 pubspec.lock
 *.iml
