@@ -170,6 +170,9 @@ jobs:
           sed -i 's/L"local_chat"/L"Local Chat"/' windows/runner/main.cpp
           sed -i 's/Win32Window::Size size(1280, 720);/Win32Window::Size size(1200, 820);/' windows/runner/main.cpp
           grep -n 'Local Chat\|Size size' windows/runner/main.cpp
+          # Started with --minimized (the sign-in shortcut), the window opens on the taskbar instead of on screen.
+          sed -i 's/return ShowWindow(window_handle_, SW_SHOWNORMAL);/return ShowWindow(window_handle_, wcsstr(GetCommandLineW(), L"--minimized") ? SW_SHOWMINNOACTIVE : SW_SHOWNORMAL);/' windows/runner/win32_window.cpp
+          grep -n 'SW_SHOWMINNOACTIVE' windows/runner/win32_window.cpp
 
       - name: Stamp build version
         run: echo "const String kAppVersion = 'v1.0.${{ github.run_number }}';" > lib/build_info.dart

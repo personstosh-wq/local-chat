@@ -1,5 +1,11 @@
 # Handoff
 
+## Start minimized, Dec 27 2026 (Claude on linux-playground)
+
+The owner asked for it. `local_chat.exe --minimized` opens the window on the taskbar, not on screen. Done in the Windows
+job of `build.yml` by a one-line change to the generated `windows/runner/win32_window.cpp` (the build fails if the line
+is not found). Compiled only. The laptop's Startup shortcut can pass the argument and drop its minimizing script.
+
 ## Think switch, Dec 27 2026 (Claude on windows-laptop; service 1.1)
 
 The owner asked for a way to turn the model's thinking on, beside Web, knowing it is slower.
