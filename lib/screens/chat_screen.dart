@@ -1,10 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../look.dart';
 import '../services/chats.dart';
+import '../services/export.dart';
 import '../services/store.dart';
 import '../widgets/chat_list.dart';
 import '../widgets/composer.dart';
@@ -169,6 +173,24 @@ class _ChatScreenState extends State<ChatScreen> {
         if (mounted) say(context, wrong);
       case 'rename':
         await renameChat(context, c.id, title);
+      case 'copy':
+        if (c.chat == null) return;
+        await Clipboard.setData(ClipboardData(text: chatAsText(c.chat!, computer: c.cur.name)));
+        if (mounted) say(context, 'The whole chat is copied, with its steps and reasoning.');
+      case 'save':
+        if (c.chat == null) return;
+        final name = chatFileName(c.chat!);
+        final bytes = Uint8List.fromList(utf8.encode(chatAsText(c.chat!, computer: c.cur.name)));
+        try {
+          final where = await FilePicker.platform.saveFile(
+              dialogTitle: 'Save chat', fileName: name, type: FileType.custom, allowedExtensions: ['md'], bytes: bytes);
+          if (where == null) return;
+          // Android writes the file itself; on Windows the picker only gives the place.
+          if (Platform.isWindows) await File(where.toLowerCase().endsWith('.md') ? where : '$where.md').writeAsBytes(bytes, flush: true);
+          if (mounted) say(context, 'Saved $name.');
+        } catch (e) {
+          if (mounted) say(context, 'The chat could not be saved: $e');
+        }
       case 'delete':
         await deleteChat(context, c.id, title);
       case 'settings':
@@ -268,6 +290,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 itemBuilder: (_) => [
                   if (!empty && !c.running) const PopupMenuItem(value: 'compact', child: Text('Compact')),
                   if (!empty) const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                  if (!empty && !c.running) const PopupMenuItem(value: 'copy', child: Text('Copy whole chat')),
+                  if (!empty && !c.running) const PopupMenuItem(value: 'save', child: Text('Save chat as a file')),
                   if (!empty && !c.running) const PopupMenuItem(value: 'delete', child: Text('Delete')),
                   if (!empty) const PopupMenuDivider(),
                   for (final n in c.contexts)

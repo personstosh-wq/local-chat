@@ -1,5 +1,9 @@
 # Handoff
 
+## Copy or save a whole chat (app 1.0.17, Dec 27 2026)
+
+Owner's ask, to send a chat for review: the More menu of a chat has **Copy whole chat** and **Save chat as a file**. Both give Markdown from `chatAsText` in `lib/services/export.dart`: title, computer, model, then each message with its attached file names, every step and note, the reasoning (quoted) and the answer. Save uses the file picker's save dialog (`.md`); on Windows the app writes the file itself. Unit-tested text; the save dialog itself has not run on a device.
+
 ## Text browser for the model (service 1.7, Dec 27 2026; an experiment, no app change)
 
 Owner's idea: instead of teaching a model to drive Chrome, give it a browser built for it. It runs in the service, on the computer that runs the model; the apps only show the steps.

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_chat/services/chats.dart';
+import 'package:local_chat/services/export.dart';
 import 'package:local_chat/services/store.dart';
 
 /// A stand-in for a 1.6 service: it hands out whole chats, takes them in, and keeps pictures.
@@ -432,6 +433,30 @@ void main() {
     c.fresh();
     await a.close(force: true);
     await b.close(force: true);
+  });
+
+  test('a whole chat as text keeps the question, every step, the reasoning and the answer', () {
+    final text = chatAsText({
+      'title': 'Tides: today?', 'model': 'big:1', 'ctx': 16384, 'used': 2100,
+      'shown': [
+        {'role': 'user', 'text': 'When is high tide?', 'time': 1798400000, 'notes': <String>[],
+          'files': [{'name': 'a.jpg', 'kind': 'Photo', 'note': '', 'images': ['p1']}]},
+        {'role': 'assistant', 'text': 'At six.', 'model': 'big:1', 'seconds': 28.4, 'time': 1798400030,
+          'notes': ['Step 1. Searched the web for "tide": [noaa.gov](https://noaa.gov/x)', 'Step 2. Followed link 12, "Tables"'],
+          'thinking': 'Look it up.\nThen answer.'},
+        {'role': 'assistant', 'text': '', 'model': 'big:1', 'error': 'Ollama stopped.', 'stopped': true, 'notes': <String>[]},
+      ],
+    }, computer: 'ONE');
+    expect(text, startsWith('# Tides: today?\n\nComputer: ONE · Model: big:1 · Memory: 16K · Used: 2100 tokens\n'));
+    expect(text, contains('## You ('));
+    expect(text, contains('[Attached: a.jpg (Photo)]\nWhen is high tide?'));
+    expect(text, contains('## Answer: big:1, 28.4 s, '));
+    expect(text, contains('Steps and notes:\n- Step 1. Searched the web for "tide": [noaa.gov](https://noaa.gov/x)\n- Step 2. Followed link 12, "Tables"'));
+    expect(text, contains('Reasoning:\n> Look it up.\n> Then answer.\n\nAt six.'));
+    expect(text, contains('stopped early'));
+    expect(text, contains('(no answer text)\n\n[Error: Ollama stopped.]'));
+    expect(chatFileName({'title': 'Tides: today?'}), 'Tides today.md');
+    expect(chatFileName({'title': ''}), 'Local Chat.md');
   });
 
   test('a wrong code and a sleeping laptop are said in words', () async {
