@@ -1,5 +1,9 @@
 # Handoff
 
+## Keyboard after leaving and coming back (app 1.0.15; Dec 28 2026)
+
+Owner on Android: after going to another app and back, the keyboard's space was on screen but blank. The message box kept the cursor across the trip, so nothing asked Android for the keyboard again. `_ComposerState` now watches the app's lifecycle on phones: it drops the cursor when the app leaves the front (remembering that it had it) and takes it back 350 ms after return, which shows the keyboard afresh. Windows is untouched. Compiled and tested in CI only; the fix itself can only be seen on a phone.
+
 ## Live reasoning folded away (app 1.0.14; Dec 27 2026)
 
 While an answer is being written with Think on, the reasoning no longer scrolls on screen. It sits behind a folded "Thinking..." line (`_writing` in `chat_screen.dart`), the same line a finished answer has; a tap opens it and it keeps filling.

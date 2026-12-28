@@ -33,7 +33,7 @@ class Composer extends StatefulWidget {
   State<Composer> createState() => _ComposerState();
 }
 
-class _ComposerState extends State<Composer> {
+class _ComposerState extends State<Composer> with WidgetsBindingObserver {
   static DateTime _photoOk = DateTime(2000);
   final _box = TextEditingController();
   late final FocusNode _focus;
@@ -44,9 +44,31 @@ class _ComposerState extends State<Composer> {
 
   bool get _desktop => Platform.isWindows;
 
+  bool _hadFocus = false;
+
+  /// On a phone, leaving the app with the keyboard up and coming back left the keyboard's space on screen with no
+  /// keyboard in it: the message box still had the cursor, so nothing asked for the keyboard again. The box lets go
+  /// of the cursor on the way out and takes it back on return, which brings the keyboard up afresh.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_desktop) return;
+    if (state == AppLifecycleState.resumed) {
+      if (!_hadFocus) return;
+      _hadFocus = false;
+      // Android only shows a keyboard for a window that is in front; a moment after resuming it is.
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        if (mounted && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _focus.requestFocus();
+      });
+    } else if (_focus.hasFocus) {
+      _hadFocus = true;
+      _focus.unfocus();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _focus = FocusNode(onKeyEvent: (_, e) {
       // At a keyboard Enter sends and Shift+Enter starts a new line. On a phone the arrow button sends.
       if (!_desktop || e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.enter) return KeyEventResult.ignored;
@@ -58,6 +80,7 @@ class _ComposerState extends State<Composer> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _clock?.cancel();
     _mic?.dispose();
     _box.dispose();
