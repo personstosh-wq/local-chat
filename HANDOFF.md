@@ -1,5 +1,15 @@
 # Handoff
 
+## Chats carried between computers (app 1.0.16, service 1.6; Dec 27 2026)
+
+Owner's ask: chats persist and can go on with another computer when theirs is off. The device is the carrier.
+
+- **Service 1.6:** `GET /v1/chats/<id>/whole` gives `{"chat": everything, "pictures": [ids]}`. `PUT /v1/images/<id>` takes a JPEG under its id (kept if already there). `POST /v1/chats/import` with `{"chat": ...}` takes a whole chat: same id, same `updated`; 409 if this computer holds a newer copy or is answering in it. No machine talks to another machine.
+- **App:** after every refresh `_carryAll` copies each changed chat whole to `seen/whole_<id>.json` and its pictures to `seen/pics/` (index in `seen/carried.json`), so a chat written from another device is here too. `Chats.move(cid, to)` sends pictures, then the chat, then removes the copy on the old computer if it answers. `choose()` on a model of the other computer now moves the open chat instead of starting a new one (falls back to the old behaviour if either service is older than 1.6: `Box.carries`). The offline notice over a chat gets a "Continue on NAME" button (`Chats.elsewhere`). A new chat no longer starts on a computer that is off while another answers (`cur`).
+- **One home:** `_oneHome` at every refresh: a chat on two computers keeps the newer copy; on a tie, the one this device moved it to (`moved` in settings). The other is removed with the ordinary DELETE, which the service keeps in its `deleted` folder. `list` shows a chat once.
+- **Limit:** a chat can only be carried from a device that copied its latest state while the old computer was reachable.
+- Run: the three routes with two real copies of the service on the Linux box (15 checks, no Ollama). App: CI tests with two stand-in services, including the first computer going off, the move, and its return. Not run on a device or between the two real machines.
+
 ## Keyboard after leaving and coming back (app 1.0.15; Dec 28 2026)
 
 Owner on Android: after going to another app and back, the keyboard's space was on screen but blank. The message box kept the cursor across the trip, so nothing asked Android for the keyboard again. `_ComposerState` now watches the app's lifecycle on phones: it drops the cursor when the app leaves the front (remembering that it had it) and takes it back 350 ms after return, which shows the keyboard afresh. Windows is untouched. Compiled and tested in CI only; the fix itself can only be seen on a phone.

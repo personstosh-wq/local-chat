@@ -40,7 +40,7 @@ from pathlib import Path
 import tools
 import usage
 
-VERSION = "1.5"
+VERSION = "1.6"
 HERE = Path(__file__).resolve().parent
 PREFERRED = "gemma4:26b-a4b-it-qat"
 CONTEXTS = [8192, 16384, 32768]
@@ -168,6 +168,52 @@ def public(c: dict) -> dict:
     run = RUN if RUN and RUN.cid == c["id"] and not RUN.over else None
     return {k: c.get(k) for k in ("id", "title", "updated", "model", "ctx", "web", "used", "shown")} | {
         "running": bool(run), "run": run.rid if run else ""}
+
+
+def pictures_of(c: dict) -> list[str]:
+    """Every picture a chat refers to, by id."""
+    ids = [i for m in c.get("messages", []) for i in m.get("image_ids", [])]
+    ids += [i for s in c.get("shown", []) for f in s.get("files", []) for i in f.get("images", [])]
+    return sorted({str(i) for i in ids if ID.match(str(i))})
+
+
+def whole(cid: str) -> dict:
+    """A chat with everything in it, for a device to keep, so the chat can be carried to another computer."""
+    with LOCK:
+        c = load_chat(cid)
+        return {"chat": c, "pictures": pictures_of(c)}
+
+
+def take_chat(d: dict) -> dict:
+    """A whole chat brought here from another computer by a device that kept it. It keeps its id and its time.
+    A copy already here stays if it is the newer one. Pictures are sent before it, each under its own id."""
+    c = d.get("chat")
+    if not isinstance(c, dict) or not ID.match(str(c.get("id", ""))):
+        raise Problem("That chat could not be read.")
+    if not isinstance(c.get("messages"), list) or not isinstance(c.get("shown"), list):
+        raise Problem("That chat could not be read.")
+    if not all(isinstance(m, dict) and m.get("role") in ("system", "user", "assistant", "tool") for m in c["messages"]):
+        raise Problem("That chat could not be read.")
+    if not all(isinstance(s, dict) for s in c["shown"]):
+        raise Problem("That chat could not be read.")
+    try:
+        new = {"id": str(c["id"]), "title": " ".join(str(c.get("title") or "").split())[:120],
+               "created": float(c.get("created") or time.time()), "updated": float(c.get("updated") or time.time()),
+               "model": str(c.get("model") or ""), "ctx": int(c.get("ctx") or 16384), "web": bool(c.get("web")),
+               "used": int(c.get("used") or 0), "messages": c["messages"], "shown": c["shown"],
+               "urls": [str(u) for u in c.get("urls") or []][:500]}
+    except (TypeError, ValueError):
+        raise Problem("That chat could not be read.") from None
+    with LOCK:
+        if RUN and RUN.cid == new["id"] and not RUN.over:
+            raise Problem("This computer is writing an answer in that chat. Wait for it, or stop it first.", 409)
+        have = read_json(chat_path(new["id"]))
+        if have and float(have.get("updated") or 0) > new["updated"]:
+            raise Problem("This computer already has a newer copy of that chat.", 409)
+        save_chat(new, touch=False)
+        missing = [i for i in pictures_of(new) if not (DATA / "images" / f"{i}.jpg").is_file()]
+    log(f"chat brought here: {new['id']} {len(new['shown'])} items, {len(missing)} pictures missing")
+    return public(new) | {"missing": missing}
 
 
 def title_from(text: str, files: list[dict]) -> str:
@@ -866,6 +912,16 @@ class Door(BaseHTTPRequestHandler):
             case "POST", ["v1", "chats"]:
                 self.body()
                 self.answer(public(new_chat()))
+            case "POST", ["v1", "chats", "import"]:
+                try:
+                    d = json.loads(self.body(60_000_000) or b"{}")
+                except ValueError:
+                    d = None
+                if not isinstance(d, dict):
+                    raise Problem("The request could not be read.")
+                self.answer(take_chat(d))
+            case "GET", ["v1", "chats", cid, "whole"]:
+                self.answer(whole(cid))
             case "GET", ["v1", "chats", cid]:
                 self.answer(public(load_chat(cid)))
             case "PUT", ["v1", "chats", cid]:
@@ -921,6 +977,18 @@ class Door(BaseHTTPRequestHandler):
                     raise Problem(f"The recording could not be turned into text: {exc}") from exc
                 finally:
                     p.unlink(missing_ok=True)
+            case "PUT", ["v1", "images", iid]:   # a picture of a chat being brought here
+                if not ID.match(iid):
+                    raise Problem("That picture could not be taken.")
+                data = self.body(15_000_000)
+                if data[:2] != b"\xff\xd8":
+                    raise Problem("That picture could not be taken.")
+                p = DATA / "images" / f"{iid}.jpg"
+                if not p.is_file():
+                    tmp = p.with_suffix(".new")
+                    tmp.write_bytes(data)
+                    os.replace(tmp, p)
+                self.answer({})
             case "GET", ["v1", "images", iid]:
                 if not ID.match(iid) or not (DATA / "images" / f"{iid}.jpg").is_file():
                     raise Problem("That picture is no longer there.", 404)

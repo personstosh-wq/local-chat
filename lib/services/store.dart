@@ -134,6 +134,23 @@ class AppStore {
     }
   }
 
+  /// Chats carried to another computer by this device: chat id to the id of the computer it went to.
+  static Map<String, String> get moved {
+    try {
+      return {for (final e in (jsonDecode(get('moved', '{}')) as Map).entries) '${e.key}': '${e.value}'};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> setMoved(String chat, String machine) {
+    final m = moved..[chat] = machine;
+    while (m.length > 300) {
+      m.remove(m.keys.first);
+    }
+    return save({'moved': jsonEncode(m)});
+  }
+
   static bool isHidden(String machine, String model) => hidden.contains('$machine\t$model');
 
   static Future<void> setHidden(String machine, String model, bool hide) {

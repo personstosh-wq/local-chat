@@ -62,6 +62,9 @@ class Box {
     return out.isEmpty ? models : out;
   }
 
+  /// True when its service can hand out a whole chat and take one in (1.6 on), so chats can be carried to and from it.
+  bool carries = false;
+
   /// How busy it is, each a percent: cpu, gpu, ram. Empty when it does not say (an older service) or is not reached.
   Map<String, int> use = {};
 
@@ -120,7 +123,27 @@ class Chats extends ChangeNotifier {
   }
 
   /// The computer in use: the one the open chat lives on, or for a new chat the one last chosen.
-  Box get cur => boxOf('${chat?['at'] ?? ''}') ?? boxOf(AppStore.machine) ?? boxes.first;
+  /// A new chat does not start on a computer that is off while another one answers.
+  Box get cur {
+    final own = boxOf('${chat?['at'] ?? ''}');
+    if (own != null) return own;
+    final want = boxOf(AppStore.machine) ?? boxes.first;
+    if (want.online == false) {
+      for (final b in boxes) {
+        if (b.online == true) return b;
+      }
+    }
+    return want;
+  }
+
+  /// Another computer that answers and can take the open chat, when there is one.
+  Box? get elsewhere {
+    final here = cur;
+    for (final b in boxes) {
+      if (b != here && b.online == true && b.carries) return b;
+    }
+    return null;
+  }
   Api get api => cur.api;
   bool get many => boxes.length > 1;
 
@@ -153,7 +176,15 @@ class Chats extends ChangeNotifier {
 
   /// Every chat on every computer, newest first. Each carries 'at': the id of its computer.
   List<Map<String, dynamic>> get list {
-    final all = [for (final b in boxes) ...b.list];
+    // A chat is listed once: a copy left behind on a computer that was off when the chat moved is not shown.
+    final newest = <String, Map<String, dynamic>>{};
+    for (final b in boxes) {
+      for (final x in b.list) {
+        final had = newest['${x['id']}'];
+        if (had == null || ((x['updated'] as num?) ?? 0) > ((had['updated'] as num?) ?? 0)) newest['${x['id']}'] = x;
+      }
+    }
+    final all = newest.values.toList();
     if (many) all.sort((a, b) => ((b['updated'] as num?) ?? 0).compareTo((a['updated'] as num?) ?? 0));
     return all;
   }
@@ -257,13 +288,21 @@ class Chats extends ChangeNotifier {
     var note = '';
     final to = machine == null ? cur : (boxOf(machine) ?? cur);
     if (model != null && to != cur) {
-      if (chat != null && shown.isNotEmpty) {
-        note = 'This chat stays on ${cur.name}. A new chat is open on ${to.name}.';
+      final from = cur;
+      if (chat != null && shown.isNotEmpty && to.carries && (from.carries || from.online != true)) {
+        // The chat goes along to the other computer and carries on there.
+        final wrong = await move(id, to);
+        if (wrong.isNotEmpty) return wrong;
+        note = 'This chat is now on ${to.name}.';
+      } else {
+        if (chat != null && shown.isNotEmpty) {
+          note = 'This chat stays on ${from.name}. A new chat is open on ${to.name}.';
+        }
+        chat = null;
+        opening = false;
+        pending.clear();
+        await AppStore.save({'machine': to.m.id, 'open': ''});
       }
-      chat = null;
-      opening = false;
-      pending.clear();
-      await AppStore.save({'machine': to.m.id, 'open': ''});
     }
     if (model != null) chat?['model'] = model;
     if (ctx != null) chat?['ctx'] = ctx;
@@ -291,6 +330,139 @@ class Chats extends ChangeNotifier {
       await f.parent.create(recursive: true);
       await f.writeAsString(jsonEncode(value));
     } catch (_) {}
+  }
+
+  File _pic(String iid) => File(p.join(AppStore.dir.path, 'seen', 'pics', '$iid.jpg'));
+
+  // ---- a chat carried from one computer to another -------------------------------------
+  /// When each chat was last copied whole to this device: chat id to the chat's own "updated".
+  Map<String, num> _carried = {};
+  bool _carriedRead = false, _carrying = false;
+
+  /// Copies the whole of one chat to this device: what the model sees, not only what is shown, and its pictures.
+  /// That copy is what lets the chat go on another computer while this one is off.
+  Future<bool> _carry(Box b, String cid) async {
+    try {
+      final w = await b.api.call('GET', '/chats/$cid/whole', wait: const Duration(minutes: 2));
+      final c = w['chat'];
+      if (c is! Map) return false;
+      for (final i in w['pictures'] as List? ?? const []) {
+        final f = _pic('$i');
+        if (await f.exists()) continue;
+        final bytes = await b.api.image('$i');
+        await f.parent.create(recursive: true);
+        await f.writeAsBytes(bytes, flush: true);
+      }
+      await _keep('whole_$cid', w);
+      _carried[cid] = (c['updated'] as num?) ?? 0;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Brings this device's whole copies up to date, newest chats first. Only chats that changed are fetched.
+  Future<void> _carryAll() async {
+    if (_carrying || testing) return;
+    _carrying = true;
+    try {
+      if (!_carriedRead) {
+        final k = await _kept('carried');
+        if (k is Map) _carried = {for (final e in k.entries) if (e.value is num) '${e.key}': e.value as num};
+        _carriedRead = true;
+      }
+      var n = 0;
+      for (final b in [...boxes]) {
+        if (b.online != true || !b.carries) continue;
+        for (final x in b.list.take(40).toList()) {
+          final cid = '${x['id']}';
+          if (((x['count'] as num?) ?? 0) == 0 || runChat == cid || _carried[cid] == x['updated']) continue;
+          if (await _carry(b, cid)) n++;
+        }
+      }
+      if (n > 0) await _keep('carried', _carried);
+    } finally {
+      _carrying = false;
+    }
+  }
+
+  /// Carries a chat to another computer, to go on there: when its own is off, or because a model there was chosen.
+  /// The chat keeps its name and everything said. Returns '' or what went wrong; then nothing has changed.
+  Future<String> move(String cid, Box to) async {
+    final from = _home(cid);
+    if (from == to) return '';
+    if (runChat == cid || sending) return 'Wait for the answer to finish first.';
+    if (to.online != true) return '${to.name} cannot be reached.';
+    if (!to.carries) return 'The Local Chat service on ${to.name} is too old to take a chat from another computer.';
+    if (from.online == true && from.carries) await _carry(from, cid);   // the newest there is
+    final w = await _kept('whole_$cid');
+    if (w is! Map || w['chat'] is! Map) {
+      return from.online == true
+          ? 'The Local Chat service on ${from.name} is too old to hand a chat to another computer.'
+          : 'This device has no full copy of this chat, so it cannot carry it over. It can once ${from.name} is back.';
+    }
+    try {
+      for (final i in w['pictures'] as List? ?? const []) {
+        final f = _pic('$i');
+        if (await f.exists()) await to.api.call('PUT', '/images/$i', file: f, wait: const Duration(minutes: 2));
+      }
+      final c = await to.api.call('POST', '/chats/import', json: {'chat': w['chat']}, wait: const Duration(minutes: 2));
+      c.remove('missing');
+      c['at'] = to.m.id;
+      from.list.removeWhere((x) => x['id'] == cid);
+      to.list.removeWhere((x) => x['id'] == cid);
+      to.list.insert(0, {
+        'id': cid, 'title': c['title'], 'updated': c['updated'], 'model': c['model'],
+        'count': (c['shown'] as List? ?? const []).length, 'at': to.m.id,
+      });
+      if (id == cid) chat = c;
+      await AppStore.setMoved(cid, to.m.id);
+      await AppStore.save({'machine': to.m.id});
+      unawaited(_keep(cid, c));
+      unawaited(_keep('list', list));
+      // It lives in one place: the copy left behind goes. If that computer is off, it goes when it is back.
+      if (from.online == true) {
+        try {
+          await from.api.call('DELETE', '/chats/$cid');
+        } on ApiError catch (_) {}
+      }
+      return '';
+    } on ApiError catch (e) {
+      _down(to, e);
+      return e.text;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// A chat that was carried on while its first computer was off has an older copy there. Once that computer is
+  /// back the older copy is removed from it (the service keeps removed chats in its "deleted" folder).
+  Future<void> _oneHome() async {
+    final moved = AppStore.moved;
+    for (final a in [...boxes]) {
+      for (final x in [...a.list]) {
+        for (final b in boxes) {
+          if (b == a || b.online != true) continue;
+          Map<String, dynamic>? y;
+          for (final c in b.list) {
+            if (c['id'] == x['id']) y = c;
+          }
+          if (y == null) continue;
+          final ta = (x['updated'] as num?) ?? 0, tb = (y['updated'] as num?) ?? 0;
+          final went = moved['${x['id']}'];
+          final stale = ta < tb || (ta == tb && (went == b.m.id || (went != a.m.id && boxes.indexOf(b) < boxes.indexOf(a))));
+          if (!stale) continue;
+          a.list.remove(x);
+          if (id == x['id'] && chat?['at'] == a.m.id) chat!['at'] = b.m.id;
+          if (a.online == true) {
+            try {
+              await a.api.call('DELETE', '/chats/${x['id']}');
+            } on ApiError catch (_) {}
+          }
+          break;
+        }
+      }
+    }
   }
 
   Future<Object?> _kept(String name) async {
@@ -351,6 +523,7 @@ class Chats extends ChangeNotifier {
     try {
       final s = await b.api.call('GET', '/status');
       b.said = '${s['name'] ?? ''}';
+      b.carries = (double.tryParse('${s['version'] ?? ''}') ?? 0) >= 1.6;
       b.models = [for (final m in s['models'] as List) (m as Map).cast<String, dynamic>()];
       b.contexts = [for (final c in s['contexts'] as List) (c as num).toInt()];
       b.webReady = s['web'] == true;
@@ -368,7 +541,9 @@ class Chats extends ChangeNotifier {
   Future<void> refresh() async {
     if (testing) return;
     await Future.wait([for (final b in boxes) _refreshBox(b)]);
+    await _oneHome();
     unawaited(_keep('list', list));
+    unawaited(_carryAll());
     // While a chat is open, pick up what another device added to it.
     if (chat != null && !running && !sending && cur.online == true) await open(id, quiet: true);
     notifyListeners();
@@ -383,7 +558,12 @@ class Chats extends ChangeNotifier {
         opening = true;
         pending.clear();
         notifyListeners();
-        final kept = await _kept(cid);
+        var kept = await _kept(cid);
+        if (kept is! Map) {
+          // Never opened on this device, but copied whole: that shows the same.
+          final w = await _kept('whole_$cid');
+          if (w is Map && w['chat'] is Map) kept = Map<String, dynamic>.of((w['chat'] as Map).cast<String, dynamic>())..remove('messages');
+        }
         if (kept is Map && opening) {
           chat = kept.cast<String, dynamic>()..['at'] = b.m.id;
           notifyListeners();
@@ -561,9 +741,12 @@ class Chats extends ChangeNotifier {
       await b.api.call('DELETE', '/chats/$cid');
       b.list.removeWhere((c) => c['id'] == cid);
       if (id == cid) fresh();
-      try {
-        await _copy(cid).delete();
-      } catch (_) {}
+      for (final f in [_copy(cid), _copy('whole_$cid')]) {
+        try {
+          await f.delete();
+        } catch (_) {}
+      }
+      _carried.remove(cid);
     });
   }
 
@@ -622,6 +805,8 @@ class Chats extends ChangeNotifier {
     final b = cur, key = '${b.m.id}/$iid';
     return _pics.putIfAbsent(key, () async {
       try {
+        final f = _pic(iid);   // kept on this device with the chat's whole copy: shows while its computer is off
+        if (!testing && await f.exists()) return await f.readAsBytes();
         return await b.api.image(iid);
       } catch (_) {
         unawaited(Future<void>.delayed(const Duration(seconds: 5), () => _pics.remove(key)));

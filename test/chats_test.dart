@@ -6,6 +6,76 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:local_chat/services/chats.dart';
 import 'package:local_chat/services/store.dart';
 
+/// A stand-in for a 1.6 service: it hands out whole chats, takes them in, and keeps pictures.
+Future<HttpServer> fakeService(String code, String name, Map<String, Map<String, dynamic>> chats, Map<String, List<int>> pics,
+    List<String> log, {int port = 0}) async {
+  final s = await HttpServer.bind('127.0.0.1', port);
+  s.listen((r) async {
+    final bytes = await r.fold<List<int>>([], (a, b) => a..addAll(b));
+    void out(Object o, [int status = 200]) {
+      r.response.statusCode = status;
+      r.response.headers.contentType = ContentType.json;
+      r.response.write(jsonEncode(o));
+      r.response.close();
+    }
+
+    Map<String, dynamic> public(Map<String, dynamic> c) => {...c, 'running': false, 'run': ''}..remove('messages');
+    if (r.headers.value('authorization') != 'Bearer $code') return out({'error': 'The access code is not right.'}, 401);
+    final path = r.uri.path, parts = r.uri.pathSegments;
+    if (path == '/v1/status') {
+      return out({
+        'version': '1.6', 'name': name, 'models': [{'name': 'model-of-$name', 'sees': true}], 'contexts': [8192, 16384],
+        'web': false, 'loaded': <Object>[], 'loading': '', 'unloading': false, 'switch_error': '',
+      });
+    }
+    if (path == '/v1/use') return out({'use': <String, int>{}});
+    if (path == '/v1/chats' && r.method == 'GET') {
+      return out({
+        'chats': [
+          for (final c in chats.values)
+            {'id': c['id'], 'title': c['title'], 'updated': c['updated'], 'model': c['model'], 'count': (c['shown'] as List).length}
+        ]
+      });
+    }
+    if (path == '/v1/chats/import') {
+      final c = ((jsonDecode(utf8.decode(bytes)) as Map)['chat'] as Map).cast<String, dynamic>();
+      chats['${c['id']}'] = c;
+      log.add('import ${c['id']}');
+      return out({...public(c), 'missing': <String>[]});
+    }
+    if (parts.length == 4 && parts[1] == 'chats' && parts[3] == 'whole') {
+      final c = chats[parts[2]];
+      if (c == null) return out({'error': 'gone'}, 404);
+      return out({
+        'chat': c,
+        'pictures': [for (final m in c['messages'] as List) ...((m as Map)['image_ids'] as List? ?? const [])],
+      });
+    }
+    if (parts.length == 3 && parts[1] == 'images') {
+      if (r.method == 'PUT') {
+        pics[parts[2]] = bytes;
+        log.add('picture ${parts[2]}');
+        return out({});
+      }
+      r.response.headers.contentType = ContentType('image', 'jpeg');
+      r.response.add(pics[parts[2]] ?? const []);
+      await r.response.close();
+      return;
+    }
+    if (parts.length == 3 && parts[1] == 'chats') {
+      if (r.method == 'DELETE') {
+        chats.remove(parts[2]);
+        log.add('delete ${parts[2]}');
+        return out({});
+      }
+      final c = chats[parts[2]];
+      return c == null ? out({'error': 'gone'}, 404) : out(public(c));
+    }
+    out({'error': 'no'}, 404);
+  });
+  return s;
+}
+
 void main() {
   late HttpServer srv;
   late Directory dir;
@@ -289,6 +359,79 @@ void main() {
     expect([for (final m in c.cur.offered()) m['name']], ['gemma', 'small']);
     await AppStore.setHidden(mid, 'gemma', false);
     expect([for (final m in c.cur.offered()) m['name']], ['gemma']);
+  });
+
+  test('a chat is carried to the other computer when its own is off, and the copy left behind goes', () async {
+    final one = <String, Map<String, dynamic>>{
+      'carry00001': {
+        'id': 'carry00001', 'title': 'Tides', 'created': 1, 'updated': 5, 'model': 'model-of-ONE', 'ctx': 16384, 'web': false, 'used': 40,
+        'messages': [
+          {'role': 'user', 'content': 'When is high tide?', 'image_ids': ['pic0000001']},
+          {'role': 'assistant', 'content': 'At six.'},
+        ],
+        'shown': [
+          {'role': 'user', 'text': 'When is high tide?', 'notes': <String>[],
+            'files': [{'name': 'a.jpg', 'kind': 'Photo', 'note': '', 'images': ['pic0000001']}]},
+          {'role': 'assistant', 'text': 'At six.', 'notes': <String>[]},
+        ],
+        'urls': <String>[],
+      },
+    };
+    final two = <String, Map<String, dynamic>>{};
+    final pics1 = <String, List<int>>{'pic0000001': [0xff, 0xd8, 1, 2, 3]}, pics2 = <String, List<int>>{};
+    final log1 = <String>[], log2 = <String>[];
+    var a = await fakeService('ABCD', 'ONE', one, pics1, log1);
+    final b = await fakeService('EFGH', 'TWO', two, pics2, log2);
+    final port = a.port;
+    await AppStore.save({
+      'machines': jsonEncode([
+        {'id': 'p', 'name': '', 'address': 'http://127.0.0.1:${a.port}', 'code': 'ABCD'},
+        {'id': 'q', 'name': '', 'address': 'http://127.0.0.1:${b.port}', 'code': 'EFGH'},
+      ]),
+    });
+    final c = Chats.I;
+    await c.refresh();
+    expect(c.boxes[0].carries, true);
+    // The whole chat, with what the model sees and its picture, lands on this device by itself.
+    final whole = File('${dir.path}/seen/whole_carry00001.json');
+    for (var i = 0; i < 60 && !await whole.exists(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(await whole.exists(), true);
+    expect(((jsonDecode(await whole.readAsString()) as Map)['chat']['messages'] as List).length, 2);
+    expect(await File('${dir.path}/seen/pics/pic0000001.jpg').exists(), true);
+    await c.open('carry00001');
+    expect(c.cur.m.id, 'p');
+    expect(c.elsewhere?.m.id, 'q');
+
+    // Its computer goes off: the chat is still there to read, and it can go on with the other one.
+    await a.close(force: true);
+    await c.refresh();
+    expect(c.boxes[0].online, false);
+    expect(c.chat?['id'], 'carry00001');
+    expect(await c.move('carry00001', c.elsewhere!), '');
+    expect(log2, ['picture pic0000001', 'import carry00001']);
+    expect((two['carry00001']!['messages'] as List).length, 2);
+    expect(pics2['pic0000001'], [0xff, 0xd8, 1, 2, 3]);
+    expect(c.chat?['at'], 'q');
+    expect(c.cur.m.id, 'q');
+    expect([for (final x in c.list) '${x['id']}@${x['at']}'], ['carry00001@q']);
+    expect(c.model, 'model-of-TWO');   // the first computer's model is not on this one
+
+    // The first computer comes back with its old copy: that copy is removed there, the chat stays on the second.
+    a = await fakeService('ABCD', 'ONE', one, pics1, log1, port: port);
+    for (var i = 0; i < 5 && c.boxes[0].online != true; i++) {
+      await c.refresh();
+    }
+    expect(c.boxes[0].online, true);
+    expect(log1, contains('delete carry00001'));
+    expect(one.containsKey('carry00001'), false);
+    expect(two.containsKey('carry00001'), true);
+    expect(log2.where((l) => l.startsWith('delete')), isEmpty);
+    expect([for (final x in c.list) '${x['id']}@${x['at']}'], ['carry00001@q']);
+    c.fresh();
+    await a.close(force: true);
+    await b.close(force: true);
   });
 
   test('a wrong code and a sleeping laptop are said in words', () async {

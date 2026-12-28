@@ -288,13 +288,31 @@ class _ChatScreenState extends State<ChatScreen> {
                     onTap: c.refresh,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      child: Row(children: [
-                        Icon(Icons.cloud_off_outlined, size: 18, color: Look.eink ? cs.onSurface : cs.onErrorContainer),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text('${c.offlineWhy} Tap to try again.',
-                              style: t.textTheme.bodySmall?.copyWith(color: Look.eink ? cs.onSurface : cs.onErrorContainer)),
-                        ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                        Row(children: [
+                          Icon(Icons.cloud_off_outlined, size: 18, color: Look.eink ? cs.onSurface : cs.onErrorContainer),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text('${c.offlineWhy} Tap to try again.',
+                                style: t.textTheme.bodySmall?.copyWith(color: Look.eink ? cs.onSurface : cs.onErrorContainer)),
+                          ),
+                        ]),
+                        // The chat can go on with another computer that answers.
+                        if (c.chat != null && c.shown.isNotEmpty && !c.running && c.elsewhere != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  foregroundColor: Look.eink ? cs.onSurface : cs.onErrorContainer),
+                              onPressed: () async {
+                                final to = c.elsewhere!;
+                                final wrong = await c.move(c.id, to);
+                                if (context.mounted) say(context, wrong.isEmpty ? 'This chat is now on ${to.name}.' : wrong);
+                              },
+                              child: Text('Continue on ${c.elsewhere!.name}'),
+                            ),
+                          ),
                       ]),
                     ),
                   ),
