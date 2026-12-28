@@ -178,6 +178,16 @@ jobs:
           # Started with --minimized (the sign-in shortcut), the window opens on the taskbar instead of on screen.
           sed -i 's/return ShowWindow(window_handle_, SW_SHOWNORMAL);/return ShowWindow(window_handle_, wcsstr(GetCommandLineW(), L"--minimized") ? SW_SHOWMINNOACTIVE : SW_SHOWNORMAL);/' windows/runner/win32_window.cpp
           grep -n 'SW_SHOWMINNOACTIVE' windows/runner/win32_window.cpp
+          # Tray icon, like Action Desk: the X hides the window to the tray, a click on the icon brings it back,
+          # and --minimized starts with only the icon. These two files are this repo's copies of Flutter
+          # 3.27.0's, so the check below stops the build if the generated ones are not what they were made from.
+          test "$(grep -c '' windows/runner/flutter_window.cpp)" = 71
+          test "$(grep -c '' windows/runner/flutter_window.h)" = 33
+          cp platform/windows/flutter_window.cpp platform/windows/flutter_window.h platform/windows/one_at_a_time.h windows/runner/
+          # One copy at a time: a second start shows the first one's window and ends.
+          sed -i 's/#include "utils.h"/#include "utils.h"\n#include "one_at_a_time.h"/' windows/runner/main.cpp
+          sed -i 's/  flutter::DartProject project(L"data");/  if (LocalChatAlreadyRunning()) {\n    ::CoUninitialize();\n    return EXIT_SUCCESS;\n  }\n\n  flutter::DartProject project(L"data");/' windows/runner/main.cpp
+          grep -c 'one_at_a_time.h\|LocalChatAlreadyRunning' windows/runner/main.cpp | grep -x 2
 
       - name: Stamp build version
         run: echo "const String kAppVersion = 'v1.0.${{ github.run_number }}';" > lib/build_info.dart

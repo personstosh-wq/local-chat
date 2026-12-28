@@ -1,5 +1,22 @@
 # Handoff
 
+## Tray icon on Windows, Dec 28 2026 (Claude on windows-laptop)
+
+The owner asked for Local Chat to sit in the tray the way Action Desk does.
+
+- `platform/windows/flutter_window.cpp` and `.h` are this repo's copies of Flutter 3.27.0's generated files with a
+  tray icon added; `build.yml` copies them over the generated ones (and stops if the generated files are not the
+  71 and 33 lines these were made from, so a Flutter change cannot slip by).
+- The X hides the window to the tray and the app keeps running. A click on the icon brings it back. Right-click:
+  Open Local Chat, Exit. The first hide shows a one-time balloon (remembered in `HKCU\Software\LocalChat`).
+- `--minimized` now starts with only the tray icon. If the icon cannot be added it falls back to the old
+  behaviour (minimized on the taskbar; the X closes).
+- `platform/windows/one_at_a_time.h`: one copy at a time. A second start shows the first copy's window and ends.
+  Needed because a hidden window made a second copy easy to start by accident.
+- The updater ends the app with `exit(0)`, which skips the icon's removal; Windows drops the stale icon when the
+  pointer passes over it, and the new copy adds its own.
+- Not compiled on the laptop (no Flutter or compiler here). No Dart changed.
+
 ## Service 1.8: tightened after the first real browsing chats (Dec 27 2026)
 
 From the owner's exported chat: a report listed six sources after opening two (the rest came from search snippets, one figure from a snippet of an unrelated outlet, hardened to "reports confirm"); a small model gave next week's forecast as this week's; small models said "visit the site yourself" instead of opening another result; the compacted summary lost every link.
