@@ -6,7 +6,7 @@ through "tailscale serve", so nothing listens on the house network or the intern
 code from service.json (the Windows app shows it; it is typed into the phone once).
 
 With web search off nothing leaves the laptop. With it on, the search words the model writes go to Serper and opened
-pages are downloaded from here. Attached files, photos and recordings are never sent anywhere.
+pages are downloaded from here by the text browser (browser.py), one small step at a time. Attached files, photos and recordings are never sent anywhere.
 
 An answer is made here whether or not the app is still listening: a phone that loses its signal picks the answer up
 where it left off. One answer at a time, and one model in memory at a time.
@@ -37,10 +37,11 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import browser
 import tools
 import usage
 
-VERSION = "1.6"
+VERSION = "1.7"
 HERE = Path(__file__).resolve().parent
 PREFERRED = "gemma4:26b-a4b-it-qat"
 CONTEXTS = [8192, 16384, 32768]
@@ -57,6 +58,10 @@ COMPACT_PROMPT = (
     "given. Describe each photo or document I attached and what we learned from it. Keep any standing instructions "
     "or preferences I gave. End with what we were doing most recently and anything still unanswered. Write plain "
     "notes, 400 words at most. Do not add anything that was not said.")
+
+MAX_STEPS = 14           # searches and browser steps for one message; after that the model must answer
+VIEWS_KEPT = 3           # page views the model keeps in full while it browses; older ones are cut short
+BROWSERS: dict[str, browser.Browser] = {}   # one per chat, in memory only
 
 DATA = HERE / "data"
 
@@ -445,6 +450,7 @@ class Run:
                 line += " It can no longer see the earlier photos; attach them again if you need them looked at."
             c["shown"].append({"role": "compact", "text": text, "notes": [line], "time": time.time(), "model": self.model})
         else:
+            self.lighten(1)   # what stays in the chat: the last page view in full, the earlier ones cut short
             if text or self.extra:
                 c["messages"] += self.extra
             if text:
@@ -496,9 +502,21 @@ class Run:
         p = {"model": self.model, "stream": True, "think": self.think or self.model.lower().startswith("qwen"),
              "messages": messages, "options": {"num_ctx": self.ctx}}
         if self.web:
-            p["tools"] = tools.WEB_TOOLS
+            p["tools"] = tools.WEB_TOOLS[:1] + browser.TOOLS
+            messages[0]["content"] += browser.RULES
         self.urls = set(c.get("urls", []))
+        # Addresses the person wrote may be opened too, as well as the ones a search returned.
+        self.given = {browser.tidy(u) for s in c["shown"] if s.get("role") == "user" for u in browser.typed(str(s.get("text", "")))}
+        self.room = max(9000, (self.ctx - int(c.get("used") or 0) - REPLY_RESERVE) * 3 - 3000)   # characters of results
         return p
+
+    def lighten(self, keep: int) -> None:
+        """Page views pile up as the model browses. All but the newest few are cut to their first lines, so a long
+        walk through a site does not push the question out of the model's memory."""
+        views = [m for m in self.extra if m.get("role") == "tool" and m.get("tool_name") in browser.NAMES
+                 and len(m.get("content", "")) > 700]
+        for m in views[:-keep] if keep else views:
+            m["content"] = m["content"][:500] + "\n[The rest of this earlier page view was dropped to save memory. Open the page again if you need it.]"
 
     def note(self, line: str) -> None:
         self.notes.append(line)
@@ -570,12 +588,16 @@ class Run:
                         return None, ""
                     calls += 1
                     fn = w.get("function") or {}
-                    self.say("info", s="Searching the web..." if fn.get("name") == "web_search" else "Reading a page...")
+                    self.say("info", s=browser.DOING.get(fn.get("name", ""), "Searching the web..."))
                     result, line = self.tool(fn)
                     self.extra.append({"role": "tool", "tool_name": fn.get("name", ""), "content": result})
-                    self.note(line)
+                    self.note(f"Step {calls}. {line}")
+                self.lighten(VIEWS_KEPT)
                 p["messages"] = base + self.extra
-                if calls >= tools.MAX_WEB_CALLS:
+                held = sum(len(m.get("content", "")) for m in self.extra if m.get("role") == "tool")
+                if calls >= MAX_STEPS or held > self.room:
+                    self.note(f"Stopped after {calls} steps (" + ("the limit for one message" if calls >= MAX_STEPS
+                              else "the model's memory is nearly full") + "); answering from what it has.")
                     p.pop("tools")
                     # Without this a model that wanted one more search can come back with nothing at all.
                     p["messages"] = p["messages"] + [{"role": "user", "content":
@@ -602,16 +624,38 @@ class Run:
                     save_chat(c)
                 sites = list({tools.site(u): tools.as_link(u) for u in reversed(links)}.values())[::-1]
                 return text, f'Searched the web for "{query}": ' + (", ".join(sites[:6]) or "no results")
-            if name == "read_page":
-                url = str(args.get("url", "")).strip()
-                if url not in self.urls:   # only links a search gave it
-                    return ("That address did not come from a search result in this chat, so it was not opened. "
-                            "Search first, then open one of the links returned."), f"Did not open {url[:90]} (not from a search result)"
-                return tools.read_page(url), f"Read the page at {tools.as_link(url)}"
+            if name in browser.NAMES:
+                b = BROWSERS.get(self.cid)
+                if b is None:
+                    while len(BROWSERS) >= 20:   # the oldest chat's browser goes
+                        BROWSERS.pop(next(iter(BROWSERS)))
+                    b = BROWSERS[self.cid] = browser.Browser()
+                b.part_chars = 2500 if self.ctx <= 8192 else 3500 if self.ctx <= 16384 else 5000
+                if name in ("open_page", "read_page"):
+                    url = str(args.get("url", "")).strip()
+                    t = browser.tidy(url)
+                    if not t or (t not in {browser.tidy(u) for u in self.urls} and t not in self.given):
+                        # Only an address a search returned or the person wrote. A page cannot talk the model into
+                        # opening an address of the page's choosing; links on a page are followed by number.
+                        return ("That address did not come from a search result or from me, so it was not opened. "
+                                "Search first and open one of the links returned, or use follow_link with a link's "
+                                "number on the page you are reading."), f"Did not open {url[:90]} (not from a search result or from you)"
+                    return b.open(url if re.match(r"(?i)https?://", url) else "https://" + url)
+                if name == "follow_link":
+                    return b.follow(args.get("number", args.get("link", "")))
+                if name == "read_more":
+                    return b.more(args.get("part"))
+                if name == "find_on_page":
+                    return b.find(str(args.get("text", args.get("query", ""))))
+                if name == "go_back":
+                    return b.back()
+                return b.fill(args.get("form"), str(args.get("text", "")))
             return f"There is no tool called {name}.", f"The model asked for an unknown tool ({name})"
         except tools.WebError as exc:
-            what = "The search" if name == "web_search" else "Opening the page"
-            return f"{what} failed: {exc}.", f"{what} failed: {exc}"
+            return f"The search failed: {exc}.", f"The search failed: {exc}"
+        except browser.BrowseError as exc:
+            return (f"That did not work: {exc}. Try another link or another search result.",
+                    f"{browser.DOING.get(name, 'A step')[:-3]} failed: {exc}")
 
 
 def awake(on: bool) -> None:

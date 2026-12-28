@@ -1,5 +1,16 @@
 # Handoff
 
+## Text browser for the model (service 1.7, Dec 27 2026; an experiment, no app change)
+
+Owner's idea: instead of teaching a model to drive Chrome, give it a browser built for it. It runs in the service, on the computer that runs the model; the apps only show the steps.
+
+- **`service/browser.py`** (standard library only): downloads a page, strips scripts and styles, and hands the model plain text in parts (2,500 / 3,500 / 5,000 characters for the 8K / 16K / 32K memory sizes). Every link is numbered, `Tide tables [12]`. Menu, footer and sidebar links go in one `SITE MENU` line at the end; a run of link-only lines becomes one `LINKS:` line, cut at 20.
+- **Tools with Web on:** `web_search` plus `open_page(url)`, `follow_link(number)`, `read_more(part?)`, `find_on_page(text)`, `go_back()`, `fill_form(form?, text)`. `read_page` is no longer offered but still answers as `open_page`.
+- **State:** one `Browser` per chat in `BROWSERS` (memory only, 20 chats): current page, eight pages of history, cookies. Gone on a service restart or when a chat moves to the other computer.
+- **Limits in `server.py`:** `MAX_STEPS = 14` per message, or sooner when tool results outgrow the model's memory (`Run.room`). While browsing only the newest three page views stay whole (`Run.lighten`); in the saved chat only the last one. Each step is a note, `Step 3. Followed link 12, ...`, which both apps already show live and under the answer.
+- **Refusals, on purpose:** `open_page` takes only an address a search returned or the person typed (links on a page go by number, so a page cannot name an address for the model to open). No private addresses, before or after a redirect: this computer, the house network, Tailscale. Only GET search boxes are filled, 200 characters at most; no POST, no password forms. No scripts. A site that answers 401/403/429 is reported and not retried.
+- **Tests, in `service/tests/`:** `python tests/browser_test.py .` (39 checks against a stand-in site, no model needed) and `python tests/loop_test.py .` (19 checks: the real service with a scripted stand-in for Ollama walking a site). Both passed on the Linux box. Three real public pages were opened by hand. Not yet run with a real model.
+
 ## Chats carried between computers (app 1.0.16, service 1.6; Dec 27 2026)
 
 Owner's ask: chats persist and can go on with another computer when theirs is off. The device is the carrier.

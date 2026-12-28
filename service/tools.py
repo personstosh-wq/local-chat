@@ -127,7 +127,7 @@ WEB_RULES = (
     "Today is {today}. That is the real, current date, taken from this computer's clock: it is not the future and "
     "not a hypothetical. Your training data ends well before today, so anything recent is unknown to you, and "
     "what a search returns is real, current information, never 'simulated'. "
-    "You are connected to the internet through the web_search tool, and read_page opens a result when its snippet "
+    "You are connected to the internet through the web_search tool, and open_page opens a result when its snippet "
     "is not enough. Whenever a question is about news, recent events, current prices, weather, schedules, who "
     "holds a job or office now, or any fact you are not sure of, call web_search first and answer from the results. "
     "Never say that you cannot access the internet or real-time information: search instead. Do not search for "
