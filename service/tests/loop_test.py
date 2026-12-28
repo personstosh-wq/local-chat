@@ -36,13 +36,13 @@ class Olla(http.server.BaseHTTPRequestHandler):
         else:
             plan=[call('open_page',url=U+'/'),call('follow_link',number=2),call('go_back'),call('follow_link',number='3'),
                   call('find_on_page',text='code word'),call('read_more'),call('open_page',url='http://evil.example/steal?x=1'),call('follow_link',number=77)]
-            w,text=(plan[i],'Let me look.') if i<len(plan) else (None,'The code word is walnut.')
+            w,text=(plan[i],'Let me look.') if i<len(plan) else (None,f'The code word is walnut. Sources: [Long read]({U}/long) and [About]({U}/about) and https://example.org/never-opened.')
         self.send_response(200); self.send_header('Content-Type','application/x-ndjson'); self.end_headers()
         if text: self.wfile.write((json.dumps({'message':{'role':'assistant','content':text}})+'\n').encode())
         if w: self.wfile.write((json.dumps({'message':{'role':'assistant','content':'','tool_calls':[w]}})+'\n').encode())
         self.wfile.write((json.dumps({'message':{'role':'assistant','content':''},'done':True,'prompt_eval_count':900,'eval_count':30,'eval_duration':10**9})+'\n').encode())
 olla=http.server.ThreadingHTTPServer(('127.0.0.1',0),Olla); threading.Thread(target=olla.serve_forever,daemon=True).start()
-D=Path(tempfile.mkdtemp(prefix='lcsvc')); PORT=8595
+D=Path(tempfile.mkdtemp(prefix='lcsvc')); PORT=8596
 p=subprocess.Popen([sys.executable,str(HERE/'launch.py'),SVC,str(olla.server_address[1]),str(PORT),str(D)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,env=dict(os.environ,SERPER_API_KEY='test'))
 def api(verb,path,body=None):
     r=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1'+path,data=json.dumps(body).encode() if body is not None else (b'' if verb=='POST' else None),method=verb,headers={'Authorization':'Bearer '+CODE})
@@ -66,11 +66,11 @@ try:
         if (D/'service.json').exists(): break
         time.sleep(.1)
     time.sleep(.6); CODE=json.loads((D/'service.json').read_text())['code']
-    check('version 1.7',api('GET','/status')[1]['version']=='1.7')
+    check('version 1.8',api('GET','/status')[1]['version']=='1.8')
     cid,c=ask(f'What is the code word on {U}/ ? Look it up.')
     a=c['shown'][-1]; notes=a['notes']
     print('\n'.join('   '+n for n in notes))
-    check('answer written',a['text']=='The code word is walnut.',a)
+    check('answer written',a['text'].startswith('The code word is walnut.'),a)
     names=[t['function']['name'] for t in ASKED[0]['tools']]
     check('the model is offered search and the six browser steps',names==['web_search','open_page','follow_link','read_more','find_on_page','go_back','fill_form'],names)
     check('the model is told how the browser works','follow_link with 12' in ASKED[0]['messages'][0]['content'])
@@ -82,6 +82,10 @@ try:
     check('read on','Step 6. Read part 2 of' in notes[5],notes[5])
     check('an address nobody gave is not opened','Step 7. Did not open http://evil.example' in notes[6],notes[6])
     check('a link that is not there is said so','Step 8. The model asked for link 77' in notes[7],notes[7])
+    check('a plain line says what was really read and which links were not opened',notes[-1].startswith('What was read: 3 pages opened, 4 of 7 parts read. 2 of the 3 links in the answer were not opened: ') and '/about)' in notes[-1] and 'example.org' in notes[-1] and '/long)' not in notes[-1],notes[-1])
+    sysm=ASKED[0]['messages'][0]['content']
+    check('the coming seven days are spelled out for the model','(the next seven days are ' in sysm and sysm.count(', ')>=6,sysm[:200])
+    check('the model is told to open before citing','put only pages you opened' in sysm)
     tool7=[m for m in ASKED[7]['messages'] if m['role']=='tool']
     cut=[len(m['content'])<700 and 'dropped to save memory' in m['content'] for m in tool7]
     check('while browsing, only the newest three page views stay whole',cut[0] and cut[1] and not cut[-1],cut)
@@ -89,7 +93,7 @@ try:
     tm=[m for m in kept['messages'] if m['role']=='tool']
     whole=[m for m in tm if len(m['content'])>700]
     check('in the saved chat only the last page view stays whole',len(tm)==8 and len(whole)<=1,[len(m['content']) for m in tm])
-    check('the question and answer are still there',kept['messages'][-1]['content']=='The code word is walnut.' and 'code word on' in [m for m in kept['messages'] if m['role']=='user'][0]['content'])
+    check('the question and answer are still there',kept['messages'][-1]['content'].startswith('The code word is walnut.') and 'code word on' in [m for m in kept['messages'] if m['role']=='user'][0]['content'])
     n0=len(ASKED); cid2,c2=ask(f'Go around {U}/ forever.')
     a2=c2['shown'][-1]
     check('a model that never stops is stopped at 14 steps',any(n.startswith('Stopped after 14 steps (the limit') for n in a2['notes']) and a2['text'].startswith('Out of steps'),a2['notes'][-2:])

@@ -79,6 +79,10 @@ check('script-built page says so','built by scripts' in refused(lambda: b.open(B
 check('a refusing site is reported, not retried','refused this browser' in refused(lambda: b.open(B+'/refuse')) and SEEN.count('/refuse')==1)
 check('a PDF is reported','application/pdf' in refused(lambda: b.open(B+'/pdf')))
 check('missing page reported','error 404' in refused(lambda: b.open(B+'/nope')))
+browser.ALLOW_LOCAL=False; keep=browser.check_public; browser.check_public=lambda u: None
+check('even past the first check, the connection itself refuses a private address','private network' in refused(lambda: b.open(B+'/tables')))
+browser.check_public=keep; browser.ALLOW_LOCAL=True
+check('parts read are counted',(b.open(B+'/long'),b.more(),b.more(4),sorted(b.page.read))[3]==[0,1,3])
 b2=browser.Browser(); check('no page open says so','No page is open' in b2.follow(1)[0] and 'no earlier page' in b2.back()[0])
 check('typed addresses found',[browser.tidy(u) for u in browser.typed('look at https://www.Example.com/a/ and noaa.gov/tides, please.')]==['example.com/a','noaa.gov/tides'],browser.typed('look at https://www.Example.com/a/ and noaa.gov/tides, please.'))
 print(ok,'passed,',bad,'failed')

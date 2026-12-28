@@ -1,5 +1,16 @@
 # Handoff
 
+## Service 1.8: tightened after the first real browsing chats (Dec 27 2026)
+
+From the owner's exported chat: a report listed six sources after opening two (the rest came from search snippets, one figure from a snippet of an unrelated outlet, hardened to "reports confirm"); a small model gave next week's forecast as this week's; small models said "visit the site yourself" instead of opening another result; the compacted summary lost every link.
+
+- **Connection pinned** (`browser._connect`): the name is looked up once and the browser connects to the address it checked; no proxy. Closes the gap the laptop's review found.
+- **Rules** (`browser.RULES`): open before relying on a snippet, list only opened pages as sources, search or read on before answering from part 1, open every relevant result when asked to be thorough, keep a source's own certainty, quote exactly.
+- **"What was read" line** (`Run.coverage`), made by code and added as the last note of every web answer: pages opened, parts read of parts available, and which links in the answer were never opened.
+- **Dates:** the system line now spells out the next seven days.
+- **Compact prompt:** keeps the address of every page relied on.
+- Tests: `browser_test.py` 41, `loop_test.py` 22, on the Linux box. Real pages still open over HTTPS with the pinned connection. Not yet run with a real model.
+
 ## Copy or save a whole chat (app 1.0.17, Dec 27 2026)
 
 Owner's ask, to send a chat for review: the More menu of a chat has **Copy whole chat** and **Save chat as a file**. Both give Markdown from `chatAsText` in `lib/services/export.dart`: title, computer, model, then each message with its attached file names, every step and note, the reasoning (quoted) and the answer. Save uses the file picker's save dialog (`.md`); on Windows the app writes the file itself. Unit-tested text; the save dialog itself has not run on a device.

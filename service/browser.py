@@ -12,6 +12,7 @@ in disguise.
 """
 from __future__ import annotations
 
+import http.client
 import http.cookiejar
 import ipaddress
 import re
@@ -72,6 +73,49 @@ def check_public(url: str) -> None:
             raise BrowseError("that address is on a private network, which this browser does not open")
 
 
+def _connect(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None, **_):
+    """Connects to the very address that was checked. The name is looked up once, here, so a site cannot give a
+    public address to the check and a private one to the connection (found by the laptop's review, Dec 27 2026)."""
+    host, port = address
+    last = None
+    for f in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+        ip = ipaddress.ip_address(f[4][0].split("%")[0])
+        if not ALLOW_LOCAL and not (getattr(ip, "ipv4_mapped", None) or ip).is_global:
+            raise BrowseError("that address is on a private network, which this browser does not open")
+        s = socket.socket(f[0], f[1], f[2])
+        try:
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                s.settimeout(timeout)
+            s.connect(f[4])
+            return s
+        except OSError as exc:
+            last = exc
+            s.close()
+    raise last or OSError("no address")
+
+
+class _Plain(http.client.HTTPConnection):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self._create_connection = _connect
+
+
+class _Locked(http.client.HTTPSConnection):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self._create_connection = _connect
+
+
+class _Http(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_Plain, req)
+
+
+class _Https(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_Locked, req)
+
+
 class _Guard(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         check_public(newurl)   # a public page must not send the browser somewhere private
@@ -81,7 +125,9 @@ class _Guard(urllib.request.HTTPRedirectHandler):
 def fetch(url: str, jar: http.cookiejar.CookieJar) -> tuple[str, str, str]:
     """Downloads one page. Returns (the address it ended at, "html" or "text", its text)."""
     check_public(url)
-    opener = urllib.request.build_opener(_Guard(), urllib.request.HTTPCookieProcessor(jar))
+    # No proxy: the checks above are about where this computer itself connects.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Http(), _Https(), _Guard(),
+                                         urllib.request.HTTPCookieProcessor(jar))
     req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "text/html,text/plain;q=0.9",
                                                "Accept-Language": "en-US,en;q=0.8"})
     try:
@@ -267,6 +313,7 @@ class Page:
         if cur:
             self.parts.append("\n".join(cur))
         self.at = 0   # the part being read
+        self.read = {0}   # the parts the model has been shown
 
 
 class Browser:
@@ -331,6 +378,7 @@ class Browser:
             return (f"There is no such part. This page has {len(p.parts)} part{'s' if len(p.parts) != 1 else ''} and "
                     f"you have just read part {p.at + 1}.", "The model asked for a part the page does not have")
         p.at = want
+        p.read.add(want)
         return self.view(), f"Read part {want + 1} of {len(p.parts)} of {as_link(p.url)}"
 
     def find(self, words: str) -> tuple[str, str]:
@@ -489,7 +537,14 @@ RULES = (
     "follow_link with 12 opens it. read_more shows the next part of a long page, find_on_page looks for a word in "
     "the whole page, go_back returns to the page before, and fill_form types into a search box on the page. Take "
     "one small step at a time, and stop and answer as soon as you have what you need. The browser does not run "
-    "scripts or log in; if a page will not open, try another result instead of the same one again.")
+    "scripts or log in; if a page will not open, open another result that has the same information instead of "
+    "giving up or sending me to the site. "
+    "A search snippet is only a hint: open the page before you rely on it, and when the part you were shown does "
+    "not hold the answer, use find_on_page or read_more before you answer. In your list of sources put only pages "
+    "you opened; anything you took from a snippet alone, say so beside it. When I ask for a thorough or exhaustive "
+    "answer, open every result that matters, one after another. Keep each source's own certainty: what it calls "
+    "reported or unconfirmed stays that way. Put words in quotation marks only when they stand on the page "
+    "exactly so.")
 
 
 if __name__ == "__main__":

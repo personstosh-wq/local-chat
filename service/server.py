@@ -33,7 +33,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -41,7 +41,7 @@ import browser
 import tools
 import usage
 
-VERSION = "1.7"
+VERSION = "1.8"
 HERE = Path(__file__).resolve().parent
 PREFERRED = "gemma4:26b-a4b-it-qat"
 CONTEXTS = [8192, 16384, 32768]
@@ -57,7 +57,9 @@ COMPACT_PROMPT = (
     "with less memory, so it must stand on its own. Keep every name, number, date, place and decision exactly as "
     "given. Describe each photo or document I attached and what we learned from it. Keep any standing instructions "
     "or preferences I gave. End with what we were doing most recently and anything still unanswered. Write plain "
-    "notes, 400 words at most. Do not add anything that was not said.")
+    "notes, 400 words at most. Keep the full web address of every page an answer relied on, and say when a figure "
+    "came from a page that could be wrong for the question (a different week, a different place). Do not add "
+    "anything that was not said.")
 
 MAX_STEPS = 14           # searches and browser steps for one message; after that the model must answer
 VIEWS_KEPT = 3           # page views the model keeps in full while it browses; older ones are cut short
@@ -394,6 +396,8 @@ class Run:
         self.stop = threading.Event()
         self.over = False
         self.reply, self.notes, self.extra = "", [], []
+        self.opened: dict = {}     # pages the browser opened for this answer
+        self.searched = False
         self.resp = None
 
     def say(self, t: str, **more) -> None:
@@ -450,6 +454,9 @@ class Run:
                 line += " It can no longer see the earlier photos; attach them again if you need them looked at."
             c["shown"].append({"role": "compact", "text": text, "notes": [line], "time": time.time(), "model": self.model})
         else:
+            line = self.coverage(text) if text else ""
+            if line:
+                self.notes.append(line)
             self.lighten(1)   # what stays in the chat: the last page view in full, the earlier ones cut short
             if text or self.extra:
                 c["messages"] += self.extra
@@ -492,7 +499,11 @@ class Run:
         if self.compact:
             messages.append({"role": "user", "content": COMPACT_PROMPT})
         now = datetime.now()
-        rules = (tools.WEB_RULES if self.web else tools.DATE_RULES).format(today=f"{now:%A, %B} {now.day}, {now.year}")
+        # Small models get "this week" wrong (Dec 27 2026: a forecast for Jan 4 to 8 given as this week), so the
+        # coming days are spelled out.
+        days = ", ".join(f"{d:%a %b} {d.day}" for d in (now + timedelta(days=k) for k in range(1, 8)))
+        rules = (tools.WEB_RULES if self.web else tools.DATE_RULES).format(
+            today=f"{now:%A, %B} {now.day}, {now.year} (the next seven days are {days})")
         if messages and messages[0]["role"] == "system":
             messages[0]["content"] += "\n\n" + rules
         else:
@@ -617,6 +628,7 @@ class Run:
             if name == "web_search":
                 query = " ".join(str(args.get("query", "")).split())[:300]
                 text, links = tools.web_search(query, tools.serper_key())
+                self.searched = True
                 self.urls.update(links)
                 with LOCK:
                     c = load_chat(self.cid)
@@ -631,31 +643,59 @@ class Run:
                         BROWSERS.pop(next(iter(BROWSERS)))
                     b = BROWSERS[self.cid] = browser.Browser()
                 b.part_chars = 2500 if self.ctx <= 8192 else 3500 if self.ctx <= 16384 else 5000
-                if name in ("open_page", "read_page"):
-                    url = str(args.get("url", "")).strip()
-                    t = browser.tidy(url)
-                    if not t or (t not in {browser.tidy(u) for u in self.urls} and t not in self.given):
-                        # Only an address a search returned or the person wrote. A page cannot talk the model into
-                        # opening an address of the page's choosing; links on a page are followed by number.
-                        return ("That address did not come from a search result or from me, so it was not opened. "
-                                "Search first and open one of the links returned, or use follow_link with a link's "
-                                "number on the page you are reading."), f"Did not open {url[:90]} (not from a search result or from you)"
-                    return b.open(url if re.match(r"(?i)https?://", url) else "https://" + url)
-                if name == "follow_link":
-                    return b.follow(args.get("number", args.get("link", "")))
-                if name == "read_more":
-                    return b.more(args.get("part"))
-                if name == "find_on_page":
-                    return b.find(str(args.get("text", args.get("query", ""))))
-                if name == "go_back":
-                    return b.back()
-                return b.fill(args.get("form"), str(args.get("text", "")))
+                try:
+                    return self.step(b, name, args)
+                finally:
+                    if b.page is not None:   # what this answer really opened, for the line under it
+                        self.opened[b.page.url] = b.page
             return f"There is no tool called {name}.", f"The model asked for an unknown tool ({name})"
         except tools.WebError as exc:
             return f"The search failed: {exc}.", f"The search failed: {exc}"
         except browser.BrowseError as exc:
             return (f"That did not work: {exc}. Try another link or another search result.",
                     f"{browser.DOING.get(name, 'A step')[:-3]} failed: {exc}")
+
+    def coverage(self, text: str) -> str:
+        """One plain line, made by this program and not by the model: how much was really read, and which links in
+        the answer were never opened. Dec 27 2026: a report listed six sources after opening two of them."""
+        if not self.opened and not self.searched:
+            return ""
+        cited = []
+        for u in re.findall(r"\]\((https?://[^)\s]+)\)|(?<![(\[])\b(https?://[^\s)>\]]+)", text):
+            u = (u[0] or u[1]).rstrip(".,;")
+            if u not in cited:
+                cited.append(u)
+        seen = {browser.tidy(u) for u in self.opened}
+        missed = [u for u in cited if browser.tidy(u) not in seen]
+        parts = sum(len(p.parts) for p in self.opened.values())
+        read = sum(len(p.read) for p in self.opened.values())
+        line = (f"What was read: {len(self.opened)} page{'s' if len(self.opened) != 1 else ''} opened, "
+                f"{read} of {parts} parts read." if self.opened else "What was read: no page was opened; this answer rests on search snippets alone.")
+        if missed:
+            line += (f" {len(missed)} of the {len(cited)} links in the answer were not opened: "
+                     + ", ".join(tools.as_link(u) for u in missed[:8]) + ("..." if len(missed) > 8 else ""))
+        return line
+
+    def step(self, b, name: str, args: dict) -> tuple[str, str]:
+        if name in ("open_page", "read_page"):
+            url = str(args.get("url", "")).strip()
+            t = browser.tidy(url)
+            if not t or (t not in {browser.tidy(u) for u in self.urls} and t not in self.given):
+                # Only an address a search returned or the person wrote. A page cannot talk the model into
+                # opening an address of the page's choosing; links on a page are followed by number.
+                return ("That address did not come from a search result or from me, so it was not opened. "
+                        "Search first and open one of the links returned, or use follow_link with a link's "
+                        "number on the page you are reading."), f"Did not open {url[:90]} (not from a search result or from you)"
+            return b.open(url if re.match(r"(?i)https?://", url) else "https://" + url)
+        if name == "follow_link":
+            return b.follow(args.get("number", args.get("link", "")))
+        if name == "read_more":
+            return b.more(args.get("part"))
+        if name == "find_on_page":
+            return b.find(str(args.get("text", args.get("query", ""))))
+        if name == "go_back":
+            return b.back()
+        return b.fill(args.get("form"), str(args.get("text", "")))
 
 
 def awake(on: bool) -> None:
