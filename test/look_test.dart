@@ -81,6 +81,26 @@ void main() {
       expect(find.textContaining('long lens', findRichText: true), findsWidgets);
       expect(find.text('Think'), findsOneWidget);
       expect(find.text('Thinking'), findsOneWidget);
+      // While an answer is being reasoned out, the reasoning is folded away behind one line; a tap opens it.
+      c.runChat = 'aaaaaaaa1';
+      c.thought = 'Weighing the two lenses step by step.';
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      c.notifyListeners();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Thinking...'), findsOneWidget);
+      expect(find.textContaining('Weighing', findRichText: true), findsNothing);
+      await tester.ensureVisible(find.text('Thinking...'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Thinking...'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('Weighing', findRichText: true), findsWidgets);
+      await picture('thinking');
+      c.runChat = '';
+      c.thought = '';
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      c.notifyListeners();
+      await tester.pump(const Duration(milliseconds: 300));
       // The chosen model is in memory: its mark is in the bar, and the model menu says so and offers to unload it.
       expect(find.byIcon(Icons.memory), findsOneWidget);
       await tester.tap(find.byTooltip('Choose a model'));

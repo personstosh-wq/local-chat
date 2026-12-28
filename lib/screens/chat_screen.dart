@@ -106,12 +106,22 @@ class _ChatScreenState extends State<ChatScreen> {
       padding: const EdgeInsets.only(top: 6, bottom: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         for (final n in c.notes) Padding(padding: const EdgeInsets.only(bottom: 4), child: Written(n, small: true)),
-        if (c.thought.isNotEmpty && c.reply.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
-              c.thought.length > 700 ? '...${c.thought.substring(c.thought.length - 700)}' : c.thought,
-              style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant, fontStyle: FontStyle.italic),
+        // The reasoning as it arrives stays folded away, like it is on a finished answer. A tap opens it.
+        if (c.thought.isNotEmpty)
+          Theme(
+            data: t.copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              key: const ValueKey('live-thinking'),
+              dense: true,
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              leading: const Icon(Icons.psychology_outlined, size: 20),
+              title: Row(children: [
+                Text(c.reply.isEmpty ? 'Thinking...' : 'Thinking', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+                if (c.reply.isEmpty && c.info.isEmpty) const Padding(padding: EdgeInsets.only(left: 10), child: BusyMark(size: 12)),
+              ]),
+              children: [Written(c.thought, small: true)],
             ),
           ),
         if (c.reply.isNotEmpty) Written(c.reply),

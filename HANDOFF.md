@@ -1,5 +1,9 @@
 # Handoff
 
+## Live reasoning folded away (app 1.0.14; Dec 27 2026)
+
+While an answer is being written with Think on, the reasoning no longer scrolls on screen. It sits behind a folded "Thinking..." line (`_writing` in `chat_screen.dart`), the same line a finished answer has; a tap opens it and it keeps filling.
+
 ## How busy each computer is (app 1.0.13, service 1.5; Dec 27 2026)
 
 - `service/usage.py`: processor, graphics card and memory as percents. Windows reads the performance counters Task Manager reads (PDH through ctypes: `GPU Engine(*)\Utilization Percentage`, summed per engine, largest wins), so it is the same code for the NVIDIA laptop and the Radeon machine. Sampled every 2 s, and only while somebody asked in the last 30 s. `install.ps1` copies it.
