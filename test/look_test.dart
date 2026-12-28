@@ -51,6 +51,7 @@ void main() {
       c.canSwitch = true;
       c.loaded = [{'name': 'gemma4:26b-a4b-it-qat', 'size': 17400000000, 'gpu': 9000000000}];
       c.online = true;
+      c.cur.use = {'cpu': 12, 'gpu': 80, 'ram': 61};
       c.list = [
         {'id': 'aaaaaaaa1', 'title': 'Photographing the lighthouse at sunrise with a very long title', 'updated': 1798000000, 'count': 2},
         {'id': 'aaaaaaaa2', 'title': 'Generator maintenance', 'updated': 1797000000, 'count': 4},
@@ -100,9 +101,12 @@ void main() {
         expect(find.text('Generator maintenance'), findsOneWidget);
         await picture('list');
       }
-      // The computer's line: Connected, not the word Settings. A tap on it still opens Settings.
-      expect(find.text('Connected'), findsOneWidget);
-      await tester.tap(find.text('Connected'));
+      // The computer's line: how busy it is instead of the word Connected. A tap on it still opens Settings.
+      expect(find.text('Connected'), findsNothing);
+      expect(find.text('12%'), findsOneWidget);
+      expect(find.text('80%'), findsOneWidget);
+      expect(find.text('61%'), findsOneWidget);
+      await tester.tap(find.byTooltip('Processor'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('Access code'), findsWidgets);
@@ -149,6 +153,7 @@ void main() {
       one
         ..said = 'LAPTOP-7'
         ..online = true
+        ..use = {'cpu': 34, 'ram': 58}
         ..canSwitch = true
         ..webReady = true
         ..models = [{'name': 'gemma4:26b-a4b-it-qat', 'sees': true, 'thinks': true}, {'name': 'gemma4:e4b', 'sees': true}]
@@ -207,6 +212,7 @@ void main() {
       expect(find.text('Generator maintenance'), findsOneWidget);
       expect(find.textContaining('RADEON-PC', findRichText: true), findsWidgets);
       expect(find.textContaining('Disconnected', findRichText: true), findsWidgets);
+      expect(find.text('34%'), findsOneWidget);   // a computer that reports no graphics card figure shows two
       await tester.tap(find.byIcon(Icons.cloud_off_outlined));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));

@@ -131,6 +131,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Shows what the service's usage meter reads on this machine. Never fails the build.
+      - name: Usage meter on this machine (shown only)
+        continue-on-error: true
+        run: python service/usage.py || py -3 service/usage.py
+
       # GitHub's Windows machine no longer has unzip in bash, and the Flutter
       # setup step calls it. This stands in, using the tar that ships with Windows.
       - name: Provide unzip

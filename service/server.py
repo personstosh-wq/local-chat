@@ -38,8 +38,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import tools
+import usage
 
-VERSION = "1.4"
+VERSION = "1.5"
 HERE = Path(__file__).resolve().parent
 PREFERRED = "gemma4:26b-a4b-it-qat"
 CONTEXTS = [8192, 16384, 32768]
@@ -840,7 +841,9 @@ class Door(BaseHTTPRequestHandler):
                 self.answer({"version": VERSION, "name": socket.gethostname(), "models": models(), "contexts": CONTEXTS, "web": bool(tools.serper_key()),
                              "busy": run.cid if run else "", "loaded": tools.loaded(),
                              "loading": SWITCH["model"] if SWITCH["busy"] else "",
-                             "unloading": SWITCH["busy"] and not SWITCH["model"], "switch_error": SWITCH["error"]})
+                             "unloading": SWITCH["busy"] and not SWITCH["model"], "switch_error": SWITCH["error"], "use": usage.read()})
+            case "GET", ["v1", "use"]:   # asked every few seconds while an app shows it; nothing else is looked up
+                self.answer({"use": usage.read()})
             case "POST", ["v1", "model"]:
                 body = self.json_body()
                 try:

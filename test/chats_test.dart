@@ -54,6 +54,7 @@ void main() {
           'loading': busy ? switches.last : '', 'unloading': busy && switches.last.isEmpty, 'switch_error': '',
         });
       }
+      if (path == '/v1/use') return out({'use': {'cpu': 7.4, 'gpu': 55, 'ram': 40}});
       if (path == '/v1/model') {
         switches.add('${(jsonDecode(body) as Map)['model']}');
         statusAsks = 0;
@@ -220,6 +221,11 @@ void main() {
     expect([for (final x in c.list) '${x['id']}@${x['at']}'], ['zzzz5678@b', 'abcdef1234@a']);
     expect(c.boxes[0].isLoaded('gemma'), true);
     expect(c.boxes[1].loaded, isEmpty);
+    // How busy each is: one says, the other runs a service from before it measured and is not asked again.
+    await c.seeUse();
+    expect(c.boxes[0].use, {'cpu': 7, 'gpu': 55, 'ram': 40});
+    expect(c.boxes[1].use, isEmpty);
+    expect(c.boxes[1].measures, false);
 
     now = chat([{'role': 'user', 'text': 'hi'}]);
     await c.open('abcdef1234');

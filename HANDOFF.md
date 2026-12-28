@@ -1,5 +1,11 @@
 # Handoff
 
+## How busy each computer is (app 1.0.13, service 1.5; Dec 27 2026)
+
+- `service/usage.py`: processor, graphics card and memory as percents. Windows reads the performance counters Task Manager reads (PDH through ctypes: `GPU Engine(*)\Utilization Percentage`, summed per engine, largest wins), so it is the same code for the NVIDIA laptop and the Radeon machine. Sampled every 2 s, and only while somebody asked in the last 30 s. `install.ps1` copies it.
+- `GET /v1/use` gives `{"use": {"cpu", "gpu", "ram"}}`; `/v1/status` carries the same. A figure that cannot be read is left out.
+- App: the line per computer under the chat list shows three small green icons with percents in place of the word Connected (`_Computers` in `chat_list.dart`, asks every 4 s while on screen and the app is in front). An older service answers 404 once and is not asked again: that computer keeps the word Connected.
+
 ## Hidden models, speed, thinking (app 1.0.12, service 1.4; Dec 27 2026)
 
 - **Hide a model:** Settings, each computer's card, "Models in the menu": a box per model. Saved on the device only (`hidden` in `local_chat.json`, entries "computer id, tab, model"). `Box.offered(keep)` is what the menu lists; the model a chat already uses always stays, a hidden model is never where a new chat starts, and with all hidden all are offered.

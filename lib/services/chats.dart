@@ -62,7 +62,20 @@ class Box {
     return out.isEmpty ? models : out;
   }
 
+  /// How busy it is, each a percent: cpu, gpu, ram. Empty when it does not say (an older service) or is not reached.
+  Map<String, int> use = {};
+
+  /// False once it has answered that it does not measure this.
+  bool measures = true;
+
+  void busy(Object? u) => use = {
+        if (u is Map)
+          for (final k in ['cpu', 'gpu', 'ram'])
+            if (u[k] is num) k: (u[k] as num).round(),
+      };
+
   void memory(Map<String, dynamic> s) {
+    if (s.containsKey('use')) busy(s['use']);
     canSwitch = s['loaded'] is List;
     loaded = [for (final x in s['loaded'] as List? ?? const []) (x as Map).cast<String, dynamic>()];
     loading = '${s['loading'] ?? ''}';
@@ -289,9 +302,28 @@ class Chats extends ChangeNotifier {
   }
 
   // ---- talking to the computers ------------------------------------------------------
+  /// Asks each computer that answers how busy it is. Cheap for it, so the screen asks every few seconds.
+  Future<void> seeUse() async {
+    if (testing) return;
+    await Future.wait([
+      for (final b in boxes)
+        if (b.online == true && b.measures)
+          () async {
+            try {
+              b.busy((await b.api.call('GET', '/use', wait: const Duration(seconds: 6)))['use']);
+            } on ApiError catch (e) {
+              b.use = {};
+              if (e.status == 404) b.measures = false;   // a service from before it measured
+            }
+          }()
+    ]);
+    notifyListeners();
+  }
+
   void _down(Box b, ApiError e) {
     if (!e.offline && e.status != 401 && e.status != 502) return;
     b.online = false;
+    b.use = {};
     b.offlineWhy = e.text;
     notifyListeners();
   }

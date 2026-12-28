@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../look.dart';
@@ -115,28 +117,7 @@ class ChatList extends StatelessWidget {
                   ),
           ),
           const Divider(height: 1),
-          // Each computer: green when it answers, red when it does not. A tap opens Settings.
-          for (final b in c.boxes)
-            ListTile(
-              dense: true,
-              visualDensity: c.many ? const VisualDensity(vertical: -3) : null,
-              leading: Icon(b.online == false ? Icons.cloud_off_outlined : Icons.laptop, color: _mark(b.online)),
-              title: c.many
-                  ? Text.rich(
-                      TextSpan(children: [
-                        TextSpan(text: '${b.name}  '),
-                        TextSpan(text: _word(b.online), style: TextStyle(color: _mark(b.online), fontWeight: FontWeight.w600)),
-                      ]),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    )
-                  : Text(_word(b.online), style: TextStyle(color: _mark(b.online), fontWeight: FontWeight.w600)),
-              trailing: b == c.boxes.last ? const Icon(Icons.settings_outlined, size: 20) : null,
-              onTap: () {
-                close();
-                onSettings();
-              },
-            ),
+          _Computers(close: close, onSettings: onSettings),
         ]);
       },
     );
@@ -148,3 +129,84 @@ Color? _mark(bool? online) =>
     Look.eink || online == null ? null : online ? const Color(0xFF2EAD4B) : const Color(0xFFE5484D);
 
 String _word(bool? online) => online == null ? 'Connecting...' : online ? 'Connected' : 'Disconnected';
+
+/// One line per computer. While it answers: how busy its processor, graphics card and memory are, in green, asked
+/// afresh every few seconds while this is on screen. Before that or with an older service: Connected. Red when it
+/// does not answer. A tap opens Settings.
+class _Computers extends StatefulWidget {
+  final VoidCallback close, onSettings;
+  const _Computers({required this.close, required this.onSettings});
+
+  @override
+  State<_Computers> createState() => _ComputersState();
+}
+
+class _ComputersState extends State<_Computers> with WidgetsBindingObserver {
+  Timer? _timer;
+  bool _front = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (Chats.I.testing) return;
+    Chats.I.seeUse();
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (_front) Chats.I.seeUse();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _front = state == AppLifecycleState.resumed;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Widget _meter(IconData icon, String what, int? v, Color? color) => v == null
+      ? const SizedBox.shrink()
+      : Tooltip(
+          message: what,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 15, color: color),
+              const SizedBox(width: 3),
+              Text('$v%', style: Theme.of(context).textTheme.bodySmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+            ]),
+          ),
+        );
+
+  Widget _state(Box b) {
+    final color = _mark(b.online);
+    if (b.online != true || b.use.isEmpty) return Text(_word(b.online), style: TextStyle(color: color, fontWeight: FontWeight.w600));
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      _meter(Icons.developer_board, 'Processor', b.use['cpu'], color),
+      _meter(Icons.monitor, 'Graphics card', b.use['gpu'], color),
+      _meter(Icons.sd_storage_outlined, 'Memory', b.use['ram'], color),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Chats.I;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      for (final b in c.boxes)
+        ListTile(
+          dense: true,
+          visualDensity: c.many ? const VisualDensity(vertical: -3) : null,
+          leading: Icon(b.online == false ? Icons.cloud_off_outlined : Icons.laptop, color: _mark(b.online)),
+          title: c.many ? Text(b.name, maxLines: 1, overflow: TextOverflow.ellipsis) : _state(b),
+          subtitle: c.many ? _state(b) : null,
+          trailing: b == c.boxes.last ? const Icon(Icons.settings_outlined, size: 20) : null,
+          onTap: () {
+            widget.close();
+            widget.onSettings();
+          },
+        ),
+    ]);
+  }
+}
