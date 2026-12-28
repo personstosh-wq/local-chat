@@ -7,7 +7,7 @@ $port = 8484
 New-Item -ItemType Directory -Force $dir | Out-Null
 $old = Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object { $_.CommandLine -like "*$dir\server.py*" }
 $old | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-foreach ($f in 'server.py', 'tools.py', 'browser.py', 'usage.py', 'transcribe.py', 'voice_worker.py') { Copy-Item (Join-Path $PSScriptRoot $f) $dir -Force }
+foreach ($f in 'server.py', 'tools.py', 'browser.py', 'usage.py', 'wake.py', 'transcribe.py', 'voice_worker.py') { Copy-Item (Join-Path $PSScriptRoot $f) $dir -Force }
 $py = (& python -c "import sys; print(sys.executable)").Trim() -replace 'python\.exe$', 'pythonw.exe'
 $task = 'Local Chat service'
 $a = New-ScheduledTaskAction -Execute $py -Argument "`"$dir\server.py`" --port $port" -WorkingDirectory $dir

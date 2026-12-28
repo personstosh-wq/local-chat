@@ -65,6 +65,21 @@ class Box {
   /// True when its service can hand out a whole chat and take one in (1.6 on), so chats can be carried to and from it.
   bool carries = false;
 
+  /// True when its service can send the wake signal for another computer (1.9 on).
+  bool wakes = false;
+
+  /// True from the moment a wake signal was sent for it until it answers or the wait runs out.
+  bool waking = false;
+
+  /// True when the last wake signal sent for it got no answer; cleared when it answers.
+  bool wakeFailed = false;
+
+  /// True when it did not answer at all (asleep, off, or out of reach), not when it answered with an error.
+  bool unreached = false;
+
+  /// Its network card addresses, remembered from when it last answered: what another computer needs to wake it.
+  List<String> get cards => AppStore.macs[m.id] ?? const [];
+
   /// How busy it is, each a percent: cpu, gpu, ram. Empty when it does not say (an older service) or is not reached.
   Map<String, int> use = {};
 
@@ -146,6 +161,63 @@ class Chats extends ChangeNotifier {
   }
   Api get api => cur.api;
   bool get many => boxes.length > 1;
+
+  // ---- waking a sleeping computer -----------------------------------------------------
+  // Dec 28 2026, the owner: no button. When a computer is asked and does not answer, try to wake it.
+  /// How long to wait for a woken computer, how often to ask, and how soon a second try may follow. A test
+  /// shortens these.
+  Duration wakeStep = const Duration(seconds: 5);
+  int wakeTries = 18;
+  Duration wakeAgain = const Duration(minutes: 3);
+  final Map<String, DateTime> _wokeAt = {};
+
+  /// The computer that can wake [b]: one that answers and has a service new enough. Null when [b] is up, is
+  /// awake with only its service stopped, was never seen (its card addresses are not known) or nobody can do it.
+  Box? wakerFor(Box b) {
+    if (b.online != false || !b.unreached || b.m.local || b.cards.isEmpty || b.m.code.isEmpty) return null;
+    for (final o in boxes) {
+      if (o != b && o.online == true && o.wakes) return o;
+    }
+    return null;
+  }
+
+  /// True for the computer the person is using: the one the open chat lives on, or the one chosen for new chats.
+  /// Only that one is woken; a computer nobody asked for is left asleep.
+  bool _wanted(Box b) {
+    final at = '${chat?['at'] ?? ''}';
+    if (at.isNotEmpty) return b.m.id == at;
+    return b == (boxOf(AppStore.machine) ?? boxes.first);
+  }
+
+  /// Called whenever [b] did not answer. Has another computer in the house send the wake signal, then keeps
+  /// asking [b] until it answers or the wait runs out. Does nothing when a try is under way or was made just now.
+  Future<void> _autoWake(Box b) async {
+    if (testing) return;
+    final by = wakerFor(b);
+    if (by == null || b.waking || !_wanted(b)) return;
+    final last = _wokeAt[b.m.id];
+    if (last != null && DateTime.now().difference(last) < wakeAgain) return;
+    _wokeAt[b.m.id] = DateTime.now();
+    b.waking = true;
+    b.wakeFailed = false;
+    notifyListeners();
+    var up = false;
+    try {
+      await by.api.call('POST', '/wake', json: {'mac': b.cards});
+      for (var i = 0; i < wakeTries && !up; i++) {
+        await Future<void>.delayed(wakeStep);
+        await _refreshBox(b);
+        up = b.online == true;
+      }
+    } on ApiError {
+      // the one that was to send the signal stopped answering: nothing more to do
+    } finally {
+      b.waking = false;
+      b.wakeFailed = !up;
+      notifyListeners();
+    }
+    if (up) unawaited(refresh());
+  }
 
   /// The computer a chat in the list lives on.
   Box _home(String cid) {
@@ -495,9 +567,11 @@ class Chats extends ChangeNotifier {
   void _down(Box b, ApiError e) {
     if (!e.offline && e.status != 401 && e.status != 502) return;
     b.online = false;
+    b.unreached = e.offline;
     b.use = {};
     b.offlineWhy = e.text;
     notifyListeners();
+    unawaited(_autoWake(b));
   }
 
   Future<void> start() async {
@@ -523,7 +597,11 @@ class Chats extends ChangeNotifier {
     try {
       final s = await b.api.call('GET', '/status');
       b.said = '${s['name'] ?? ''}';
-      b.carries = (double.tryParse('${s['version'] ?? ''}') ?? 0) >= 1.6;
+      final v = double.tryParse('${s['version'] ?? ''}') ?? 0;
+      b.carries = v >= 1.6;
+      b.wakes = v >= 1.9;
+      final cards = [for (final x in s['wake'] as List? ?? const []) '$x'];
+      if (cards.isNotEmpty && cards.join() != b.cards.join()) await AppStore.setMacs(b.m.id, cards);
       b.models = [for (final m in s['models'] as List) (m as Map).cast<String, dynamic>()];
       b.contexts = [for (final c in s['contexts'] as List) (c as num).toInt()];
       b.webReady = s['web'] == true;
@@ -532,6 +610,7 @@ class Chats extends ChangeNotifier {
       final l = await b.api.call('GET', '/chats');
       b.list = [for (final c in l['chats'] as List) (c as Map).cast<String, dynamic>()..['at'] = b.m.id];
       b.online = true;
+      b.wakeFailed = false;
       b.offlineWhy = '';
     } on ApiError catch (e) {
       _down(b, e);
@@ -541,6 +620,10 @@ class Chats extends ChangeNotifier {
   Future<void> refresh() async {
     if (testing) return;
     await Future.wait([for (final b in boxes) _refreshBox(b)]);
+    // Now that it is known who answers: one that did not may be woken by one that did.
+    for (final b in boxes) {
+      if (b.online == false) unawaited(_autoWake(b));
+    }
     await _oneHome();
     unawaited(_keep('list', list));
     unawaited(_carryAll());

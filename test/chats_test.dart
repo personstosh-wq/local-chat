@@ -9,7 +9,7 @@ import 'package:local_chat/services/store.dart';
 
 /// A stand-in for a 1.6 service: it hands out whole chats, takes them in, and keeps pictures.
 Future<HttpServer> fakeService(String code, String name, Map<String, Map<String, dynamic>> chats, Map<String, List<int>> pics,
-    List<String> log, {int port = 0}) async {
+    List<String> log, {int port = 0, String version = '1.6', List<String> cards = const []}) async {
   final s = await HttpServer.bind('127.0.0.1', port);
   s.listen((r) async {
     final bytes = await r.fold<List<int>>([], (a, b) => a..addAll(b));
@@ -25,11 +25,15 @@ Future<HttpServer> fakeService(String code, String name, Map<String, Map<String,
     final path = r.uri.path, parts = r.uri.pathSegments;
     if (path == '/v1/status') {
       return out({
-        'version': '1.6', 'name': name, 'models': [{'name': 'model-of-$name', 'sees': true}], 'contexts': [8192, 16384],
+        'version': version, 'wake': cards, 'name': name, 'models': [{'name': 'model-of-$name', 'sees': true}], 'contexts': [8192, 16384],
         'web': false, 'loaded': <Object>[], 'loading': '', 'unloading': false, 'switch_error': '',
       });
     }
     if (path == '/v1/use') return out({'use': <String, int>{}});
+    if (path == '/v1/wake') {
+      log.add('wake ${((jsonDecode(utf8.decode(bytes)) as Map)['mac'] as List).join(',')}');
+      return out({'sent': 1, 'cards': 1});
+    }
     if (path == '/v1/chats' && r.method == 'GET') {
       return out({
         'chats': [
@@ -433,6 +437,76 @@ void main() {
     c.fresh();
     await a.close(force: true);
     await b.close(force: true);
+  });
+
+  test('a computer in use that does not answer is woken by the other one, with no button', () async {
+    final log1 = <String>[], log2 = <String>[];
+    var a = await fakeService('ABCD', 'ONE', {}, {}, log1, version: '1.9', cards: ['AA:BB:CC:DD:EE:01', 'AA:BB:CC:DD:EE:02']);
+    final b = await fakeService('EFGH', 'TWO', {}, {}, log2, version: '1.9', cards: ['11:22:33:44:55:66']);
+    final port = a.port, portB = b.port;
+    await AppStore.save({
+      'machine': 'wp',
+      'machines': jsonEncode([
+        {'id': 'wp', 'name': '', 'address': 'http://127.0.0.1:${a.port}', 'code': 'ABCD'},
+        {'id': 'wq', 'name': '', 'address': 'http://127.0.0.1:${b.port}', 'code': 'EFGH'},
+      ]),
+    });
+    final c = Chats.I
+      ..wakeStep = const Duration(milliseconds: 150)
+      ..wakeTries = 20;
+    await c.refresh();
+    final one = c.boxOf('wp')!, two = c.boxOf('wq')!;
+    expect(one.wakes && two.wakes, true);
+    expect(AppStore.macs['wp'], ['AA:BB:CC:DD:EE:01', 'AA:BB:CC:DD:EE:02']);   // remembered for when it sleeps
+    expect(log1 + log2, isEmpty);   // both answer: nobody is woken
+
+    // The chosen computer goes to sleep. The next time it is asked, the other one is told to wake it.
+    await a.close(force: true);
+    await c.refresh();
+    for (var i = 0; i < 40 && log2.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(log2, ['wake AA:BB:CC:DD:EE:01,AA:BB:CC:DD:EE:02']);
+    expect(one.waking, true);
+    await c.refresh();   // asked again while waking: no second signal
+    expect(log2.length, 1);
+
+    // It wakes: the app notices by itself.
+    a = await fakeService('ABCD', 'ONE', {}, {}, log1, port: port, version: '1.9', cards: ['AA:BB:CC:DD:EE:01', 'AA:BB:CC:DD:EE:02']);
+    for (var i = 0; i < 60 && (one.online != true || one.waking); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(one.online, true);
+    expect(one.waking, false);
+    expect(one.wakeFailed, false);
+
+    // The one nobody is using goes to sleep: it is left asleep.
+    await b.close(force: true);
+    await c.refresh();
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(two.online, false);
+    expect(log1, isEmpty);
+
+    // Asleep again and it does not come back: said in words, and not tried again right away.
+    await a.close(force: true);
+    final b2 = await fakeService('EFGH', 'TWO', {}, {}, log2, port: portB, version: '1.9', cards: ['11:22:33:44:55:66']);
+    c
+      ..wakeAgain = Duration.zero
+      ..wakeTries = 3;
+    await c.refresh();   // TWO answers again, ONE does not
+    for (var i = 0; i < 60 && !one.wakeFailed; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(log2.length, 2);
+    expect(one.wakeFailed, true);
+    c.wakeAgain = const Duration(minutes: 3);
+    await c.refresh();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(log2.length, 2);
+    c
+      ..wakeStep = const Duration(seconds: 5)
+      ..wakeTries = 18;
+    await b2.close(force: true);
   });
 
   test('a whole chat as text keeps the question, every step, the reasoning and the answer', () {

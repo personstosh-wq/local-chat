@@ -151,6 +151,20 @@ class AppStore {
     return save({'moved': jsonEncode(m)});
   }
 
+  /// Each computer's network card addresses, as it last gave them: what another computer needs to wake it.
+  static Map<String, List<String>> get macs {
+    try {
+      return {
+        for (final e in (jsonDecode(get('macs', '{}')) as Map).entries) '${e.key}': [for (final x in e.value as List) '$x']
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> setMacs(String machine, List<String> cards) =>
+      save({'macs': jsonEncode(macs..[machine] = cards)});
+
   static bool isHidden(String machine, String model) => hidden.contains('$machine\t$model');
 
   static Future<void> setHidden(String machine, String model, bool hide) {

@@ -66,7 +66,7 @@ try:
         if (D/'service.json').exists(): break
         time.sleep(.1)
     time.sleep(.6); CODE=json.loads((D/'service.json').read_text())['code']
-    check('version 1.8',api('GET','/status')[1]['version']=='1.8')
+    check('version 1.8 or later',float(api('GET','/status')[1]['version'])>=1.8)
     cid,c=ask(f'What is the code word on {U}/ ? Look it up.')
     a=c['shown'][-1]; notes=a['notes']
     print('\n'.join('   '+n for n in notes))

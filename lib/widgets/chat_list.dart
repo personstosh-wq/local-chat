@@ -182,6 +182,7 @@ class _ComputersState extends State<_Computers> with WidgetsBindingObserver {
 
   Widget _state(Box b) {
     final color = _mark(b.online);
+    if (b.waking) return Text('Waking...', style: TextStyle(color: color, fontWeight: FontWeight.w600));
     if (b.online != true || b.use.isEmpty) return Text(_word(b.online), style: TextStyle(color: color, fontWeight: FontWeight.w600));
     return Row(mainAxisSize: MainAxisSize.min, children: [
       _meter(Icons.developer_board, 'Processor', b.use['cpu'], color),

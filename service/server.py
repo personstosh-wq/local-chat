@@ -40,8 +40,9 @@ from pathlib import Path
 import browser
 import tools
 import usage
+import wake
 
-VERSION = "1.8"
+VERSION = "1.9"
 HERE = Path(__file__).resolve().parent
 PREFERRED = "gemma4:26b-a4b-it-qat"
 CONTEXTS = [8192, 16384, 32768]
@@ -971,7 +972,18 @@ class Door(BaseHTTPRequestHandler):
                 self.answer({"version": VERSION, "name": socket.gethostname(), "models": models(), "contexts": CONTEXTS, "web": bool(tools.serper_key()),
                              "busy": run.cid if run else "", "loaded": tools.loaded(),
                              "loading": SWITCH["model"] if SWITCH["busy"] else "",
-                             "unloading": SWITCH["busy"] and not SWITCH["model"], "switch_error": SWITCH["error"], "use": usage.read()})
+                             "unloading": SWITCH["busy"] and not SWITCH["model"], "switch_error": SWITCH["error"], "use": usage.read(),
+                             "wake": wake.own()})
+            case "POST", ["v1", "wake"]:   # wake another computer in this house (wake on LAN)
+                given = self.json_body().get("mac")
+                macs = [m for m in (wake.tidy(x) for x in (given if isinstance(given, list) else [given])[:6]) if m]
+                if not macs:
+                    raise Problem("That is not a network card address.")
+                cards = wake.send(macs)
+                if not cards:
+                    raise Problem("This computer has no house network to send the wake signal on.", 503)
+                log(f"wake: sent for {len(macs)} address{'es' if len(macs) != 1 else ''} on {cards} card{'s' if cards != 1 else ''}")
+                self.answer({"sent": len(macs), "cards": cards})
             case "GET", ["v1", "use"]:   # asked every few seconds while an app shows it; nothing else is looked up
                 self.answer({"use": usage.read()})
             case "POST", ["v1", "model"]:
@@ -1149,6 +1161,7 @@ def main() -> int:
         p.unlink(missing_ok=True)
     Door.code = access_code()
     threading.Thread(target=tidy, daemon=True).start()
+    wake.own()   # read the card addresses now, so the first status already has them
     log(f"started, version {VERSION}")
     try:
         srv.serve_forever()

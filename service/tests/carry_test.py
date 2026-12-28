@@ -20,7 +20,7 @@ def check(n,c,info=''):
     global ok,bad; ok+=bool(c); bad+=not c; print(('PASS ' if c else 'FAIL ')+n,str(info)[:160])
 D1,p1,c1=start(8591); D2,p2,c2=start(8592)
 try:
-    s=call(8591,c1,'GET','/status')[1]; check('version 1.6',s['version']=='1.6',s['version'])
+    s=call(8591,c1,'GET','/status')[1]; check('version 1.6 or later',float(s['version'])>=1.6,s['version'])
     jpg=b'\xff\xd8\xff\xe0'+b'x'*200
     (D1/'images'/'pic0000001.jpg').write_bytes(jpg)
     chat={'id':'carry00001','title':'Tides','created':1.0,'updated':5.0,'model':'m1','ctx':16384,'web':False,'used':40,

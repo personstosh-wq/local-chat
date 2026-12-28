@@ -317,7 +317,10 @@ class _ChatScreenState extends State<ChatScreen> {
                           Icon(Icons.cloud_off_outlined, size: 18, color: Look.eink ? cs.onSurface : cs.onErrorContainer),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: Text('${c.offlineWhy} Tap to try again.',
+                            child: Text(
+                                c.cur.waking
+                                    ? 'Waking ${c.cur.name}. This can take a minute.'
+                                    : '${c.offlineWhy}${c.cur.wakeFailed ? ' A wake signal was sent and it did not answer.' : ''} Tap to try again.',
                                 style: t.textTheme.bodySmall?.copyWith(color: Look.eink ? cs.onSurface : cs.onErrorContainer)),
                           ),
                         ]),

@@ -1,5 +1,29 @@
 # Handoff
 
+## Wake on LAN, with no button (app 1.0.19, service 1.9, Dec 28 2026)
+
+The owner: "since wake on lan work fine on my laptop, can you build that into the service?" and then "don't make
+it a button, just if it receives a request and it doesn't answer, then try and wake it".
+
+- A phone on Tailscale cannot reach a sleeping computer, but another computer in the same house can. So the
+  wake signal is sent by whichever other computer answers.
+- Service: `wake.py`. `GET /v1/status` has `wake`, this computer's wired and Wi-Fi card addresses (Windows:
+  `Get-NetAdapter -Physical`, read once in the background at start). `POST /v1/wake {"mac": [...]}` sends the
+  magic packet for up to six addresses out of every house network card (never loopback or Tailscale), ports 9
+  and 7, three times. It needs the access code like everything else. Tests: `tests/wake_test.py` (16 checks;
+  the packets go to a listener on this computer, never onto the network).
+- App: remembers each computer's card addresses (`AppStore.macs`) from when it last answered. When the
+  computer in use does not answer at all (`Box.unreached`; not a wrong code, not "awake but the service is
+  stopped"), `Chats._autoWake` asks another computer that answers and has service 1.9 to send the signal,
+  then asks the sleeper every 5 s for 90 s. The red line reads "Waking NAME. This can take a minute.", and
+  after a miss "A wake signal was sent and it did not answer." A second try waits 3 minutes.
+- "In use" (`_wanted`) = the computer the open chat lives on, or with no chat open the one chosen for new
+  chats. A computer nobody is using is left asleep.
+- Limits: both computers must be on the same house network; the sleeper must have answered this device once
+  since 1.9 (so its addresses are known); with every computer asleep nobody can send the signal; a computer
+  that is shut down, not asleep, wakes only if its firmware allows that.
+- Not run on a device. Never sent onto a real network by me.
+
 ## Tray icon on Windows, Dec 28 2026 (Claude on windows-laptop)
 
 The owner asked for Local Chat to sit in the tray the way Action Desk does.
